@@ -3,9 +3,8 @@
 Holds numbers and fixed labels only: no task text, tool arguments, file names
 or model output ever reach it.
 
-Roles and phases: `worker/work`, `worker/delivery`, `checker/review`, `worker/fix`,
-and in a variant `worker/final-check`. Inside a phase
-a model call is a `turn`, `notes` (written before the context is cleared) or
+Roles and phases: `worker/work`, `worker/final-check`, `worker/delivery`,
+`checker/review`, `worker/fix`. Inside a phase a model call is a `turn`, `notes` (written before the context is cleared) or
 `closing` (the answer asked for when time runs out).
 """
 
@@ -73,15 +72,6 @@ class Telemetry:
 
     def waited(self, seconds: float) -> None:
         self.current["retry_wait_sec"] += seconds
-
-    def spent(self) -> dict[str, float]:
-        """What the task has used so far, for the agent's own budgeting."""
-        rows = self.phases.values()
-        return {
-            "minutes": (time.monotonic() - self.started) / 60,
-            "input": sum(c["input"] for c in rows),
-            "output": sum(c["output"] for c in rows),
-        }
 
     def summary(self) -> dict[str, Any]:
         self._close()

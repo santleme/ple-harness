@@ -25,8 +25,7 @@ import verify_delivery
 from llm import Call, ModelError, Tool
 
 VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "0"))
-# Mechanisms under test, each off unless its variable is 1 (see experiments.md)
-EXPERIMENT_LOG = os.environ.get("EXPERIMENT_LOG") == "1"
+# Each off unless its variable is 1 (see experiments.md)
 FINAL_CHECK = os.environ.get("FINAL_CHECK") == "1"
 VISION = os.environ.get("VISION") == "1"
 DELIVERY_ROUNDS = 2  # times a missing deliverable is handed back
@@ -132,8 +131,25 @@ Before this is final, go back to the task:
 {task}
 </task>
 
-For each thing it asks for, find where your delivered files answer it. Fix what \
-is missing or wrong, then answer again with the complete final summary."""
+Open your delivered files as they are on disk and read them as the person who \
+will act on them. Then correct the files themselves where any of this fails:
+- Each thing the task asks for is answered in the deliverable in plain words, \
+with its source. The reader never has to infer a conclusion from numbers.
+- Each finding says what explains it, what it does and does not establish, and \
+everything it affects, both work already done and work still planned. Say also \
+what it leaves unaffected.
+- When the task, or a procedure that applies to it, calls for a record, an \
+identifier, an approval or a value that is not in the files, the deliverable \
+says that it is missing and what stays open because of it. Nothing is assumed \
+in its place.
+- What the documents settle is decided, without passing it on to someone. Only \
+what they do not settle is referred, with what is needed to close it.
+- If you corrected an input, every later step of the procedure was applied again \
+with the corrected value.
+
+Add nothing the files do not support, and leave alone what is already right. \
+Then answer again with the complete final summary; it replaces the earlier one \
+and must not mention this check."""
 
 NOTES = """\
 This conversation is about to be cleared to save context. Write the notes you \
@@ -155,7 +171,9 @@ READ_TOOLS = [
     spec(
         "bash",
         "Run a bash command and return its exit code and output. Each call is a "
-        "new shell in the working directory: only files persist between calls.",
+        "new shell in the working directory: only files persist between calls. "
+        f"Past {TOOL_RESULT_CHARS} characters the middle of the output is left out "
+        "and the result says where to read it.",
         ["command"],
         command=TEXT,
         timeout_sec={"type": "integer", "description": "Default 120."},
@@ -193,19 +211,6 @@ VISION_TOOL = spec(
     page={"type": "integer", "description": "Page of a PDF. Default 1."},
     dpi={"type": "integer", "description": "For a PDF. Default 110."},
 )
-EXPERIMENT_TOOL = spec(
-    "run_experiment",
-    "Run a command that tries a design or a search, and log it. Returns its output, "
-    "the log of all trials so far and what you have spent; the log outlives a "
-    "cleared conversation. Whether another trial is worth it is up to you.",
-    ["label", "command"],
-    label={"type": "string", "description": "What this trial changes."},
-    command={
-        "type": "string",
-        "description": "Its last output line is logged: print the result there.",
-    },
-    timeout_sec={"type": "integer", "description": "Default 120."},
-)
 MCP_TOOLS = [
     spec(
         "mcp_find",
@@ -227,15 +232,6 @@ class OutOfTime(Exception):
     """The time kept for later steps has been reached."""
 
 
-def clip(text: str, limit: int = TOOL_RESULT_CHARS) -> str:
-    """Cuts the middle out of a long text."""
-    if len(text) <= limit:
-        return text
-    head = limit * 2 // 3
-    cut = len(text) - limit
-    return f"{text[:head]}\n[... {cut} characters cut ...]\n{text[head - limit:]}"
-
-
 class Toolbox:
     """Runs tool calls in the task container and on the task's MCP servers."""
 
@@ -245,7 +241,6 @@ class Toolbox:
         self.mcp_tools: list[Tool] = []
         self.mcp_prompt = ""
         self.meter = meter
-        self.trials: list[str] = []
         self.images: list[llm.Image] = []  # shown by the call that is running
 
     async def connect(self) -> None:
@@ -305,7 +300,7 @@ class Toolbox:
             return f"error: there is no tool named {name}"
         try:
             if name == "mcp_find":
-                return clip(self.find(str(args["query"])))
+                return await self.fit(self.find(str(args["query"])))
             if name == "mcp_call":
                 name, args = str(args["tool"]), args.get("arguments") or {}
                 args = json.loads(args) if isinstance(args, str) else args
@@ -313,16 +308,38 @@ class Toolbox:
                     return f"error: no tool named {name!r}; use mcp_find"
             if name in self.mcp:
                 client, t = self.mcp[name]
-                return clip(self.mcp_text(await client.call_tool(t["name"], args)))
+                return await self.fit(
+                    self.mcp_text(await client.call_tool(t["name"], args))
+                )
             if name == "bash":
-                return clip(await self.bash(floor, **args))
-            if name == "run_experiment":
-                return await self.run_experiment(floor, **args)
-            return clip(await getattr(self, name)(**args))
+                return await self.fit(await self.bash(floor, **args))
+            text = await getattr(self, name)(**args)
+            return await self.fit(text, args["path"] if name == "read_file" else "")
         except (KeyError, TypeError) as exc:
             return f"error: wrong arguments for {name}: {exc}"
         except (taskbridge.TaskError, AttributeError, RuntimeError, ValueError) as exc:
             return f"error: {exc}"
+
+    async def fit(self, text: str, source: str = "") -> str:
+        """Cuts the middle out of a long result and says where to read it.
+
+        `source` is the file the text came from; other results are saved to one.
+        """
+        if len(text) <= TOOL_RESULT_CHARS:
+            return text
+        head = TOOL_RESULT_CHARS * 2 // 3
+        tail = len(text) - (TOOL_RESULT_CHARS - head)
+        file = self.path(source or f"/tmp/.ple-output-{time.monotonic_ns()}.txt")
+        first, last = (text.count("\n", 0, at) + 1 for at in (head, tail))
+        where = f"to read them: sed -n '{first},{last}p' {shlex.quote(file)}"
+        if not source:
+            try:
+                await self.session.write_file(file, text)
+            except taskbridge.TaskError as exc:
+                await self.session.log(f"long result not saved: {exc}")
+                where = "they were not saved; run it again for less at a time"
+        note = f"[... {tail - head} characters cut; {where} ]"
+        return f"{text[:head]}\n{note}\n{text[tail:]}"
 
     def find(self, query: str) -> str:
         words = re.findall(r"[a-z0-9]+", query.lower())
@@ -369,27 +386,9 @@ class Toolbox:
         timeout = taskbridge.positive_int(timeout_sec, 120, cap)
         result = await self.session.exec(command, timeout)
         note = f" (stopped after {timeout} s)" if result.get("timed_out") else ""
+        if result.get("truncated"):  # by the evaluator, so no copy has it all
+            note += " (output incomplete: too long; send it to a file and read parts)"
         return f"exit code {result['exit_code']}{note}\n{result['output'] or '(no output)'}"
-
-    async def run_experiment(
-        self, floor: float, label: str, command: str, timeout_sec: int = 120
-    ) -> str:
-        started = time.monotonic()
-        output = await self.bash(floor, command, timeout_sec)
-        seconds = time.monotonic() - started
-        last = output.strip().splitlines()[-1]
-        self.trials.append(f"{label[:120]} | {seconds:.0f} s | {last[:300]}")
-        spent = self.meter.spent()
-        return (
-            f"{clip(output)}\n\n{self.trial_log()}\nSpent so far: "
-            f"{spent['minutes']:.0f} minutes, {spent['input']:,} input and "
-            f"{spent['output']:,} output tokens."
-        )
-
-    def trial_log(self) -> str:
-        first = max(0, len(self.trials) - 30)
-        rows = [f"{n}. {t}" for n, t in enumerate(self.trials, 1)][first:]
-        return "Trials so far:\n" + "\n".join(rows) if rows else ""
 
     async def mark_start(self) -> None:
         await self.session.exec(f": > {START_MARK}", 30)
@@ -647,11 +646,9 @@ class Agent:
             await self.session.log("context: replaced the conversation with notes")
 
     def restart(self, notes: str) -> None:
-        log = self.box.trial_log() if self.public else ""
         self.chat.restart(
             f"{self.task}\n\n---\nYou have already worked on this task; the earlier "
             f"conversation was cleared to save context. Your notes:\n{notes}"
-            + (f"\n\n{log}" if log else "")
         )
 
 
@@ -716,7 +713,6 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
         READ_TOOLS
         + [VISION_TOOL] * VISION
         + WRITE_TOOLS
-        + [EXPERIMENT_TOOL] * EXPERIMENT_LOG
         + box.mcp_tools,
         session.instruction,
         public=True,

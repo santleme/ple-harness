@@ -6,6 +6,7 @@ python -m unittest discover tests   (needs requirements.txt; Linux)
 import asyncio
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,12 @@ class Session:
     async def read_file(self, path):
         try:
             return pathlib.Path(path).read_bytes()
+        except OSError as exc:
+            raise taskbridge.TaskError(str(exc)) from exc
+
+    async def write_file(self, path, data, append=False):
+        try:
+            return pathlib.Path(path).write_text(data)
         except OSError as exc:
             raise taskbridge.TaskError(str(exc)) from exc
 
@@ -164,6 +171,104 @@ class Delivery(unittest.TestCase):
         )
         self.assertIn("does not open", prompts[2])
         self.assertEqual(len(prompts), 4)
+
+
+class FinalCheck(unittest.TestCase):
+    """The worker reads its files once more against the task."""
+
+    TASK = "Write a.csv."
+
+    def setUp(self):
+        self.addCleanup(setattr, harness, "FINAL_CHECK", harness.FINAL_CHECK)
+        harness.FINAL_CHECK = True
+
+    def test_happens_once_and_its_answer_is_the_final_message(self):
+        answer, prompts, _ = run(
+            self.TASK, [bash("echo 1 > a.csv"), say("First."), say("Second.")]
+        )
+        self.assertEqual((answer, len(prompts)), ("Second.", 3))
+        self.assertIn(self.TASK, prompts[2])
+
+    def test_a_model_failure_keeps_the_earlier_answer(self):
+        failure = llm.ModelError("fatal", "gone")
+        answer, _, _ = run(self.TASK, [bash("echo 1 > a.csv"), say("First."), failure])
+        self.assertEqual(answer, "First.")
+
+    def test_a_file_it_breaks_is_handed_back(self):
+        make = "echo 1 > a.csv; python3 -m zipfile -c out.zip a.csv"
+        answer, prompts, _ = run(
+            "Write out.zip.",
+            [
+                bash(make),
+                say("First."),
+                bash("echo broken > out.zip"),
+                say("Second."),
+                bash(make),
+                say("Third."),
+            ],
+        )
+        self.assertIn("does not open", prompts[4])
+        self.assertEqual(answer, "Third.")
+
+    def test_is_skipped_without_time_for_it(self):
+        script = [bash("echo 1 > a.csv"), say("First.")]
+        answer, prompts, _ = run(self.TASK, script, seconds=120)
+        self.assertEqual((answer, len(prompts)), ("First.", 2))
+
+
+class LongResults(unittest.TestCase):
+    """A result too long to show can still be read in full."""
+
+    ROWS = "for i in $(seq 9000); do echo row-$i; done"
+    LOST = "row-6000\\n"  # in the part that is cut; as it appears in a prompt
+
+    def replay(self, *steps):
+        done = [bash("echo 1 > a.csv"), say("Delivered.")]
+        return run("Write a.csv.", [*steps, *done], before=f"({self.ROWS}) > rows.txt")
+
+    def follow(self, first):
+        """Reads the cut lines the way the result says to."""
+        _, prompts, folder = self.replay(first)
+        self.assertNotIn(self.LOST, prompts[1])
+        hint = re.search(r"sed -n '\d+,\d+p' [^\s\]]+", prompts[1])
+        self.assertIsNotNone(hint, "the result does not say how to read the rest")
+        done = subprocess.run(
+            ["bash", "-c", hint[0]], cwd=folder, capture_output=True, text=True
+        )
+        self.assertIn("row-6000\n", done.stdout)
+        return hint[0]
+
+    def test_a_command(self):
+        self.follow(bash(self.ROWS))
+
+    def test_a_file_is_read_from_where_it_is(self):
+        read = llm.Call("1", "read_file", {"path": "rows.txt"})
+        self.assertIn("/rows.txt", self.follow(llm.Reply(calls=[read], stop="tools")))
+
+    def test_a_short_result_is_left_alone(self):
+        _, prompts, _ = self.replay(bash("echo row-1"))
+        self.assertNotIn("cut", prompts[1])
+
+    def test_a_copy_that_cannot_be_saved_does_not_stop_the_task(self):
+        async def full(*args, **kwargs):
+            raise taskbridge.TaskError("disk full")
+
+        self.addCleanup(setattr, Session, "write_file", Session.write_file)
+        Session.write_file = full
+        answer, prompts, _ = self.replay(bash(self.ROWS))
+        self.assertEqual(answer, "Delivered.")
+        self.assertIn("characters cut", prompts[1])
+
+    def test_what_the_evaluator_dropped_is_said(self):
+        async def cut(session, command, timeout_sec=120):
+            result = await original(session, command, timeout_sec)
+            return {**result, "truncated": "echo big" in command}
+
+        original = Session.exec
+        self.addCleanup(setattr, Session, "exec", original)
+        Session.exec = cut
+        _, prompts, _ = self.replay(bash("echo big"))
+        self.assertIn("incomplete", prompts[1])
 
 
 if __name__ == "__main__":

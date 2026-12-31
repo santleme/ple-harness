@@ -187,3 +187,22 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Infra**: `kit check --cancel-test` passou para Neon e Opus 5.5, 30 chamadas simuladas e nenhum HTTP 400. A busca levou 0,02 s e 0,32 s nas duas imagens de tarefa disponíveis.
 - **Score e custo**: não medidos. Execução que entrega tudo não ganha chamada extra. Nome que é só exemplo (`CALC_P.csv`) custa uma chamada.
 - **Limites**: não cobre queda do próprio serviço nem do avaliador. Se o enunciado não cita nome de arquivo, qualquer documento novo fora de `/tmp` conta como entrega, inclusive um rascunho. Visão ligada e revisor desligado são decisão do plano, ainda sem nota que as sustente.
+
+## 011: fechamento que escreve a conclusão e nomeia o que falta (protocolo escrito em 2026-12-31, antes das execuções)
+
+- **Hipótese**: memorando perde ponto por conclusão não escrita, alcance não declarado e registro ausente não nomeado. Uma releitura final dirigida a isso recupera parte.
+- **Por que agora**: nos dados brutos do `redline` (Opus 5.5, 3 execuções contra 2), as etapas extras rendem +0,134 ± 0,042 em memorandos, mas só +0,042 em 3 tarefas de mecânica. A nossa V4, com texto genérico, deu +0,048 e +0,096 em uma tarefa. `redline` e `veritas` chegaram à regra de nomear o registro ausente.
+- **Mudança**: texto novo da mensagem `FINAL`, e `FINAL_CHECK=1` no `submission.yaml`. Removida a ferramenta `run_experiment` (V3), que nunca teve nota.
+- **Desenho**: antes e depois do fechamento na mesma execução, 3 leituras do Opus 5.5 por versão, cada versão com a própria mensagem final. Trabalho em gpt-6.2-sol `high`.
+- **Tarefas**: `fire-test` uma vez, como diagnóstico, fora da decisão porque conhecemos os critérios. Decidem `les-mesh-resolution`, `fire-solve-convergence` e `footing-settlement-verification`, 2 execuções cada. Os critérios das três não foram lidos.
+- **Decisão (6 pares)**: fica ligado com ganho médio ≥ 0,04 e no máximo 1 par pior por mais de 0,05. Desliga com ganho < 0,02. Entre os dois, mais uma execução em cada tarefa de mecânica, e fica com média total ≥ 0,03. Se custar mais de 25% dos tokens, encurta antes de promover.
+- **Não prova**: que o ganho se repete no Neon ou no Helium.
+
+## 012: resultado longo que pode ser relido (2026-12-31, modelo simulado, sem nota)
+
+- **Hipótese**: cortar o meio de uma saída sem dizer onde lê-lo gasta chamadas de releitura e deixa trechos sem leitura.
+- **Evidência**: 15 de 128 chamadas de ferramenta cortadas nas conversas gravadas: 11 de 95 no GPT (4 execuções) e 4 de 33 no Neon (1 execução), que depois releu vários dos mesmos documentos página a página. Todos os cortes vieram do `bash`; `read_file` não foi chamado nenhuma vez. Efeito na nota: desconhecido.
+- **Mudança**: acima de 30 mil caracteres, a saída inteira vai para um arquivo em `/tmp` e o aviso traz o comando `sed -n 'A,Bp' arquivo`. Em `read_file` o aviso aponta para o próprio arquivo, então não foi criado parâmetro de trecho. A descrição do `bash` avisa do limite. Acima de 100 KB o avaliador já entrega a saída incompleta, e agora o agente é avisado. O limite não mudou.
+- **Fontes**: o `bash` do Pi grava a saída inteira e informa o caminho. No SWE-agent (arXiv 2405.15793), mostrar o arquivo todo rendeu menos que uma janela de 100 linhas (12,7% contra 18,0%), com GPT-4 Turbo; por isso o limite não subiu.
+- **Testes**: 5 novos, 3 deles falham no código anterior; 17 de 17 passam. `kit check --cancel-test` passou para Neon e Opus 5.5 sem HTTP 400; nele, o modelo simulado perdeu um trecho, seguiu o comando do aviso e o leu.
+- **Score e custo**: não medidos.
