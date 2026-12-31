@@ -343,7 +343,7 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 | Nota da última entrega | 0,286 | 0,329 |
 | `hard_pass_rate` | 0 | 0 |
 | `objective_raw` | 0,769 | 0,767 |
-| Custo | US$ 10,13 (178 respostas) | US$ 7,41 (133 respostas; 13 sem contagem de tokens, então é um piso) |
+| Custo | US$ 10,13 (178 respostas) | US$ 7,41 (120 respostas; as 13 extras no registro são chamadas que a ponte divide) |
 
 - **Tempo e cota**: 37,8 min de trabalho; 7 pontos da cota semanal (38% para 31%).
 - **O que zera `G`**
@@ -352,3 +352,17 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
   - H08, H11 e H12: cumpridas no projeto, sem crédito no registro.
 - **Depois da primeira entrega** (cerca de 27 min): ao menos US$ 2,1 e 6 linhas a mais no registro, com a mesma nota. Combina com a 016.
 - **O que isto não diz**: uma contra uma, com ponte, texto e código diferentes. A diferença de 0,04 não prova ganho.
+
+## 024: parar na primeira entrega completa (protocolo escrito em 2026-12-31, antes da execução)
+
+- **Por que**: a cota semanal restante (31 pontos, mais 100 em 04/01) dá cerca de 4,5 por tarefa para as 29; a `roof-deck` custou 7. Seguir depois da primeira entrega não rendeu nessa tarefa (016 e 023).
+- **Mudança**: `STOP_ON_DELIVERY=1`. Depois de cada resposta com ferramenta, o código olha o disco; se todos os arquivos que a tarefa nomeia existem e abrem, pede o resumo final e encerra. O prompt troca "escreva cedo, depois melhore" por "monte e confira em `/tmp`, e ponha os arquivos no lugar por último", porque com a regra antiga o corte pegaria um rascunho.
+- **Quando não corta**: a tarefa não nomeia arquivo (caso da `fire-test`), ou todos os nomeados já existiam no início (tarefas de edição).
+- **Risco conhecido**: a evidência é só da `roof-deck`. Na `les-mesh`, o arquivo saiu na primeira de três conversas, e a nota desse rascunho não foi medida.
+- **Testes**: 5 novos; suíte completa com 84 de 84. `kit check --cancel-test` passou para o Neon, sem HTTP 400. Com o corte a tarefa simulada acaba antes do `cancel`, enviado aos 45 s, então o simulador precisou demorar nesse estágio. Com o Opus não foi repetido.
+- **Desenho**: `roof-deck-design`, Neon `high`, 1 execução, mesma ponte da 023. As execuções anteriores já eram em `high`, então a única diferença é o corte com o seu texto.
+- **Leitura fixada antes**
+  - Previsão: na 023, a primeira entrega veio com US$ 5,28 de 7,41 (71%), o que dá cerca de 5 pontos, acima dos 4,5.
+  - Cobertura: até 4 pontos, destrava as 29 tarefas; 5 ou mais, não basta.
+  - Nota: compara com 0,329. Uma execução não separa queda de ruído; só uma nota perto de zero ou uma entrega inválida reprova o corte.
+- **Opus 5.5 pelo `agy`**: texto longo, chamadas paralelas e imagem funcionam (3 de 3 códigos, todas as respostas certas). Mas dois diálogos curtos levaram a cota semanal de Claude de 100% para 93%, então ela não cobre nem uma tarefa. A API real segue sem teste: não há chave nesta máquina.

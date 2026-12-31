@@ -9,3 +9,4 @@ env:
   VERIFY_ROUNDS: "0"
   VISION: "1"
   FINAL_CHECK: "0"
+  STOP_ON_DELIVERY: "1"

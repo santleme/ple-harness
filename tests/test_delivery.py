@@ -462,6 +462,53 @@ class Logs(unittest.TestCase):
         self.assertNotIn(self.SECRET, logs)
 
 
+class StopOnDelivery(unittest.TestCase):
+    """The work ends when every file the task names is in place."""
+
+    def setUp(self):
+        for name, value in (
+            ("STOP_ON_DELIVERY", True), ("FINAL_CHECK", False), ("VERIFY_ROUNDS", 0),
+        ):
+            self.addCleanup(setattr, harness, name, getattr(harness, name))
+            setattr(harness, name, value)
+
+    def test_the_first_complete_delivery_ends_the_work(self):
+        answer, prompts, _ = run(
+            "Write a.csv and b.json.",
+            [bash("echo 1 > a.csv"), bash("echo {} > b.json"), say("Summary.")],
+        )
+        self.assertEqual((answer, len(prompts)), ("Summary.", 3))
+        self.assertNotIn("Stop working now", prompts[1])
+        self.assertIn("Stop working now", prompts[2])
+
+    def test_a_file_that_does_not_open_does_not_end_it(self):
+        _, prompts, _ = run(
+            "Write b.json.",
+            [bash("echo { > b.json"), bash("echo {} > b.json"), say("Summary.")],
+        )
+        self.assertNotIn("Stop working now", prompts[1])
+        self.assertIn("Stop working now", prompts[2])
+
+    def test_editing_a_given_file_does_not_end_it(self):
+        _, prompts, _ = run(
+            "Correct a.csv.",
+            [bash("echo 2 > a.csv"), bash("echo 3 >> a.csv"), say("Done.")],
+            before="echo 1 > a.csv; touch -d '1 hour ago' a.csv",
+        )
+        self.assertFalse(any("Stop working now" in str(p) for p in prompts))
+
+    def test_a_task_that_names_no_file_runs_to_the_end(self):
+        _, prompts, _ = run(
+            "Write a memo.", [bash("echo 1 > memo.md"), bash("true"), say("Done.")]
+        )
+        self.assertFalse(any("Stop working now" in str(p) for p in prompts))
+
+    def test_off_the_work_goes_on(self):
+        harness.STOP_ON_DELIVERY = False
+        _, prompts, _ = run("Write a.csv.", [bash("echo 1 > a.csv"), say("Done.")])
+        self.assertNotIn("Stop working now", str(prompts))
+
+
 class FinalCheck(unittest.TestCase):
     """The worker reads its files once more against the task."""
 

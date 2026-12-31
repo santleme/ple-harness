@@ -33,6 +33,7 @@ later one may use a file an earlier one wrote. Turns that must not use tools
 | `COMPACT_AT_TOKENS` | `150000` |
 | `MAX_OUTPUT_TOKENS` | `64000` |
 | `FINAL_CHECK` | `0`; `1` makes the worker read its files once more against the task before they are final |
+| `STOP_ON_DELIVERY` | `1` in `submission.yaml`; the work ends when every file the task names is in place and opens. Tasks that name no file, or only given files, are not cut |
 | `VISION` | `1` in `submission.yaml`; gives the agent `view_image` (images and PDF pages) and shows it the images that MCP tools return |
 | `MODEL_API_STYLE` | `anthropic` for Claude with a native endpoint, else `chat` |
 

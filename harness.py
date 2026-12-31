@@ -28,6 +28,7 @@ VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "0"))
 # Each off unless its variable is 1 (see experiments.md)
 FINAL_CHECK = os.environ.get("FINAL_CHECK") == "1"
 VISION = os.environ.get("VISION") == "1"
+STOP_ON_DELIVERY = os.environ.get("STOP_ON_DELIVERY") == "1"
 WORK_SEC = 60 * int(os.environ.get("WORK_MINUTES", "40"))  # for the work itself
 REVISE_SEC = 900  # for a review, and for each time finished work is handed back
 GRACE_SEC = 900  # a reply already being written may run this far past its step
@@ -67,7 +68,7 @@ costlier one that breaks none.
 - Compute with code rather than by hand, and check units.
 - When the task says how the result is checked, run that check yourself.
 - Write each deliverable exactly where, under the name and in the format the \
-task asks for. Write it early, then improve it.
+task asks for. {when}
 - Produce office and binary formats with code, so they are real files.
 - Before you finish, open every deliverable again and check that it is complete \
 and agrees with your calculations.
@@ -76,6 +77,14 @@ and agrees with your calculations.
 When the work is done, answer without calling a tool: a short summary of what \
 you delivered (the path of each file) and the key results. That answer is \
 graded together with your files."""
+
+IMPROVE = "Write it early, then improve it."
+ONCE = """\
+Your work ends by itself, with no further tool call, as soon as every file the \
+task names is in its place and opens. So build and check them under /tmp, make \
+anything the task asks for without naming a file first, and put the named files \
+in place last, all in one command, when they are complete. Do that as soon as \
+they meet the task; do not polish."""
 
 CHECKER = """\
 You review another engineer's finished work in a Linux container before it is \
@@ -276,6 +285,7 @@ class Toolbox:
         self.mcp_prompt = ""
         self.meter = meter
         self.images: list[llm.Image] = []  # shown by the call that is running
+        self.given: set[str] | None = None  # named files there at the start
 
     async def connect(self) -> None:
         servers: dict[str, list[str]] = {}
@@ -442,16 +452,43 @@ class Toolbox:
 
     async def mark_start(self) -> None:
         await self.session.exec(f": > {START_MARK}", 30)
+        if STOP_ON_DELIVERY:
+            found = await self.find_files()
+            self.given = found[1] if found else None
 
-    async def delivery_problems(self) -> list[str]:
-        """What is wrong with the deliverables on disk, as far as code can tell."""
+    async def find_files(self) -> tuple[set[str], set[str]] | None:
+        """(new documents, files the task names) on disk; None if unknown."""
         names = verify_delivery.named_files(self.session.instruction)
         found = await self.session.exec(
             verify_delivery.find_command(START_MARK, names, self.session.workdir), 120
         )
         if found["timed_out"]:
+            return None
+        return verify_delivery.parse_found(found["output"])
+
+    async def delivered(self) -> bool:
+        """Whether every file the task names is there and opens.
+
+        At least one must be a file that was not there at the start: a task that
+        only edits what it was given shows no sign on disk of being finished.
+        """
+        if self.given is None:
+            return False
+        try:
+            found = await self.find_files()
+            if found is None or not (found[0] & found[1]) - self.given:
+                return False
+            return not await self.delivery_problems()
+        except (taskbridge.TaskError, KeyError, ValueError):
+            return False
+
+    async def delivery_problems(self) -> list[str]:
+        """What is wrong with the deliverables on disk, as far as code can tell."""
+        names = verify_delivery.named_files(self.session.instruction)
+        found = await self.find_files()
+        if found is None:
             return []  # nothing is known, so nothing is claimed
-        new, known = verify_delivery.parse_found(found["output"])
+        new, known = found
         problems, inside, unread_zip = [], set(), False
         for path in sorted(new & known | {p for p in new if p.endswith(".zip")})[:20]:
             try:
@@ -553,6 +590,7 @@ class Agent:
         self.rescues = 0
         self.deadline = float("inf")  # of the current step, within the task's own
         self.follow_up = False  # an earlier step's answer stands until replaced
+        self.stops = False  # whether the first complete delivery ends the work
         self.request = ""  # what it was asked after the task, kept across restarts
         self.chat = llm.conversation(system, tools)
         self.chat.user(task)
@@ -611,6 +649,9 @@ class Agent:
             if reply.calls:
                 nudges, head = 0, ""
                 await self.act(reply, floor)
+                if self.stops and not self.follow_up and await self.box.delivered():
+                    await self.session.log("stopped at the first complete delivery")
+                    return await self.finish("Your files are in place.", floor)
                 if reply.input_tokens + reply.output_tokens > COMPACT_AT_TOKENS:
                     await self.compact(floor)
                 continue
@@ -809,7 +850,7 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
     wrap_up, kept, settle, floor, work, rounds = time_budget(total)
     try:
         await box.mark_start()
-    except taskbridge.TaskError:
+    except (taskbridge.TaskError, KeyError, ValueError):
         await session.log("start not marked")
 
     worker = Agent(
@@ -819,6 +860,7 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
             workdir=session.workdir,
             mcp=box.mcp_prompt,
             minutes=int(work // 60),
+            when=ONCE if STOP_ON_DELIVERY else IMPROVE,
         ),
         READ_TOOLS
         + [VISION_TOOL] * VISION
@@ -828,6 +870,7 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
         public=True,
         meter=meter,
     )
+    worker.stops = STOP_ON_DELIVERY
     meter.phase("worker/work")
     worker.allow(work + floor)
     answer = await worker.run(floor)
