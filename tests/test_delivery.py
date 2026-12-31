@@ -15,6 +15,7 @@ import tempfile
 import time
 import types
 import unittest
+import unittest.mock
 import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -216,31 +217,50 @@ class DeliveryInspection(unittest.TestCase):
         original = verify_delivery.MAX_UNPACKED_BYTES
         verify_delivery.MAX_UNPACKED_BYTES = 10
         self.addCleanup(setattr, verify_delivery, "MAX_UNPACKED_BYTES", original)
-        self.assertEqual(
-            verify_delivery.inspect("large.zip", data),
-            ["large.zip is too large to inspect safely"],
-        )
+        with unittest.mock.patch.object(zipfile.ZipFile, "testzip") as opened:
+            self.assertEqual(verify_delivery.inspect("large.zip", data), [])
+        opened.assert_not_called()
 
-    def test_delivery_check_reports_files_that_exceed_the_read_limit(self):
+    def problems_when_unreadable(self, instruction, output):
+        logged = []
+
         class LargeFileSession:
-            instruction = "Write report.zip."
             workdir = "/app"
 
             async def exec(self, command, timeout_sec=120):
-                return {
-                    "output": "/app/report.zip\n=== named ===\n/app/report.zip\n",
-                    "timed_out": False,
-                }
+                return {"output": output, "timed_out": False}
 
             async def read_file(self, path):
                 raise taskbridge.TaskError(
                     f"{path} is 12000000 bytes, over the 10 MB a read returns"
                 )
 
-        problems = asyncio.run(
-            harness.Toolbox(LargeFileSession(), telemetry.Telemetry()).delivery_problems()
+            async def log(self, text):
+                logged.append(text)
+
+        session = LargeFileSession()
+        session.instruction = instruction
+        box = harness.Toolbox(session, telemetry.Telemetry())
+        return asyncio.run(box.delivery_problems()), logged
+
+    def test_a_file_over_the_read_limit_is_not_a_defect(self):
+        problems, logged = self.problems_when_unreadable(
+            "Write big.csv.", "/app/big.csv\n=== named ===\n/app/big.csv\n"
         )
-        self.assertTrue(any("over the 10 MB" in problem for problem in problems))
+        self.assertEqual(problems, [])
+        self.assertIn("over the 10 MB", logged[0])
+
+    def test_names_that_may_be_in_an_unread_zip_are_not_called_missing(self):
+        problems, _ = self.problems_when_unreadable(
+            "Write a.csv in a zip.", "/app/out.zip\n=== named ===\n"
+        )
+        self.assertEqual(problems, [])
+
+    def test_a_missing_name_is_still_reported_next_to_a_large_csv(self):
+        problems, _ = self.problems_when_unreadable(
+            "Write big.csv and a.csv.", "/app/big.csv\n=== named ===\n/app/big.csv\n"
+        )
+        self.assertEqual(problems, ["Named in the task, but not on disk: a.csv"])
 
 
 class Delivery(unittest.TestCase):
@@ -321,58 +341,72 @@ class Delivery(unittest.TestCase):
         self.assertEqual(len(prompts), 4)
 
 
-class ParallelToolCalls(unittest.TestCase):
-    def test_batch_runs_eight_at_once_and_keeps_results_and_images_paired(self):
-        class Chat:
-            def results(self, results):
-                self.results_seen = results
+class ToolBatches(unittest.TestCase):
+    """Calls of one reply may depend on each other, so they run in order."""
 
-        class SessionClock:
-            def time_left(self):
-                return None
+    def act(self, calls, before=""):
+        class RemoteSession(Session):
+            """Every request takes a round trip, as with the evaluator."""
 
-        async def run():
-            clock = SessionClock()
-            box, chat = harness.Toolbox(clock, telemetry.Telemetry()), Chat()
-            box.active = box.max_active = 0
+            async def exec(self, command, timeout_sec=120):
+                await asyncio.sleep(0.001)
+                return await super().exec(command, timeout_sec)
 
-            async def run_tool(call, allowed, left):
-                box.active += 1
-                box.max_active = max(box.max_active, box.active)
+            async def read_file(self, path):
+                await asyncio.sleep(0.01)
+                return await super().read_file(path)
+
+            async def write_file(self, path, data, append=False):
                 await asyncio.sleep(0.02)
-                box.show("image/png", "a")
-                box.active -= 1
-                return call.name
+                return await super().write_file(path, data, append)
 
-            box.run = run_tool
-            previous_vision = harness.VISION
-            harness.VISION = True
-            self.addCleanup(setattr, harness, "VISION", previous_vision)
-            agent = object.__new__(harness.Agent)
-            agent.box = box
-            agent.chat = chat
-            agent.session = SessionClock()
-            agent.meter = telemetry.Telemetry()
-            agent.names = {f"tool_{i}" for i in range(10)}
-            agent.deadline = float("inf")
-            calls = [
-                llm.Call(str(i), f"tool_{i}", {})
-                for i in range(10)
-            ]
+        class Chat:
+            def user(self, text):
+                pass
 
-            await agent.act(llm.Reply(calls=calls, stop="tools"), floor=0)
+            def results(self, results):
+                self.seen = [text for _, text in results]
 
-            self.assertEqual(box.max_active, 8)
-            self.assertEqual(
-                [text for _, text in chat.results_seen],
-                [f"tool_{i}" for i in range(10)],
+        folder = tempfile.mkdtemp()
+        subprocess.run(["bash", "-c", before], cwd=folder, check=True)
+        session, meter = RemoteSession("", folder), telemetry.Telemetry()
+        tools = harness.READ_TOOLS + [harness.VISION_TOOL] + harness.WRITE_TOOLS
+        with (
+            unittest.mock.patch.object(llm, "conversation", lambda *_: Chat()),
+            unittest.mock.patch.object(harness, "VISION", True),
+        ):
+            agent = harness.Agent(
+                session, harness.Toolbox(session, meter), "", tools, "", True, meter
             )
-            self.assertEqual(
-                [[image.data for image in call.images] for call in calls],
-                [["a"] for _ in range(10)],
-            )
+            asyncio.run(agent.act(llm.Reply(calls=calls, stop="tools"), floor=0))
+        return agent.chat.seen, folder
 
-        asyncio.run(run())
+    def test_every_edit_of_one_file_is_kept(self):
+        calls = [
+            llm.Call(str(i), "edit_file", {"path": "a", "old_text": old, "new_text": str(i)})
+            for i, old in enumerate("ABCD")
+        ]
+        _, folder = self.act(calls, before="printf 'A B C D' > a")
+        self.assertEqual(pathlib.Path(folder, "a").read_text(), "0 1 2 3")
+
+    def test_a_file_written_first_can_be_run_next(self):
+        seen, _ = self.act([
+            llm.Call("1", "write_file", {"path": "a.sh", "content": "echo made"}),
+            llm.Call("2", "bash", {"command": "bash a.sh"}),
+        ])
+        self.assertTrue(seen[1].startswith("exit code 0\nmade"), seen[1])
+
+    def test_each_image_stays_with_its_call(self):
+        calls = [
+            llm.Call("1", "view_image", {"path": "a.png"}),
+            llm.Call("2", "bash", {"command": "true"}),
+            llm.Call("3", "view_image", {"path": "b.gif"}),
+        ]
+        self.act(calls, before="printf '\\x89PNG' > a.png; printf 'GIF8' > b.gif")
+        self.assertEqual(
+            [[i.mime for i in c.images] for c in calls],
+            [["image/png"], [], ["image/gif"]],
+        )
 
 
 class FinalCheck(unittest.TestCase):

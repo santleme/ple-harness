@@ -134,7 +134,7 @@ def _archive(name: str, data: bytes, suffix: str, depth: int) -> list[str]:
                 for i in infos
             )
         ):
-            return problems + [f"{name} is too large to inspect safely"]
+            return problems  # too large to open here, which is not a defect
         broken = archive.testzip()
         if broken:
             return problems + [f"{name}: {broken} is damaged"]

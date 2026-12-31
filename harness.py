@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextvars
 import itertools
 import json
 import os
@@ -277,10 +276,6 @@ class Toolbox:
         self.mcp_prompt = ""
         self.meter = meter
         self.images: list[llm.Image] = []  # shown by the call that is running
-        self._call_images: contextvars.ContextVar[list[llm.Image] | None] = (
-            contextvars.ContextVar("tool_call_images", default=None)
-        )
-        self._tool_slots = asyncio.Semaphore(8)
 
     async def connect(self) -> None:
         servers: dict[str, list[str]] = {}
@@ -453,17 +448,20 @@ class Toolbox:
         if found["timed_out"]:
             return []  # nothing is known, so nothing is claimed
         new, known = verify_delivery.parse_found(found["output"])
-        problems, inside = [], set()
+        problems, inside, unread_zip = [], set(), False
         for path in sorted(new & known | {p for p in new if p.endswith(".zip")})[:20]:
             try:
                 data = await self.session.read_file(path)
             except taskbridge.TaskError as exc:
-                problems.append(f"{path} could not be inspected: {exc}")
+                # over 10 MB, or gone since: not checked, which is not a defect
+                await self.session.log(f"delivery: {path} not checked: {exc}")
+                unread_zip |= path.endswith(".zip")
                 continue
             problems += await asyncio.to_thread(verify_delivery.inspect, path, data)
             inside |= verify_delivery.members(data)
         present = {posixpath.basename(p) for p in known} | inside
-        if missing := sorted(names - present):
+        missing = sorted(names - present)
+        if missing and not unread_zip:  # they may be inside it
             problems.append(
                 "Named in the task, but not on disk: " + ", ".join(missing[:20])
             )
@@ -477,8 +475,7 @@ class Toolbox:
             return False
         if not data or len(data) > IMAGE_BYTES * 4 / 3 + 4:
             return False
-        images = self._call_images.get()
-        (images if images is not None else self.images).append(llm.Image(mime, data))
+        self.images.append(llm.Image(mime, data))
         return True
 
     async def view_image(self, path: str, page: int = 1, dpi: int = 110) -> str:
@@ -634,25 +631,16 @@ class Agent:
             last.error = "your reply hit the output limit; write large files in parts"
         results = []
         self.box.images = []
-
-        async def run_one(call: Call) -> tuple[Call, str, list[llm.Image]]:
-            images: list[llm.Image] = []
-            token = self.box._call_images.set(images)
+        # in order: a call may use what an earlier one of the same reply wrote
+        for call in reply.calls:
             started = time.monotonic()
+            before = len(self.box.images)
             try:
-                async with self.box._tool_slots:
-                    text = await self.box.run(
-                        call, self.names, self.command_time(floor)
-                    )
-                return call, text, images
+                text = await self.box.run(call, self.names, self.command_time(floor))
+                results.append((call, text))
             finally:
-                self.box._call_images.reset(token)
                 self.meter.tool(time.monotonic() - started)
-
-        completed = await asyncio.gather(*(run_one(call) for call in reply.calls))
-        for call, text, images in completed:
-            call.images = images
-            results.append((call, text))
+            call.images = self.box.images[before:]
         if self.left() != float("inf"):
             call, text = results[-1]
             minutes = max(0, int((self.left() - floor) // 60))

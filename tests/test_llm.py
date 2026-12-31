@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 import asyncio
+import json
 import pathlib
 import sys
 import types
@@ -71,6 +72,26 @@ class StreamedToolCalls(unittest.TestCase):
         llm.ChatBackend._add(calls, part(0, name="bash", arguments='{"command":"pwd"}'))
         self.assertEqual(len(calls), 2)
 
+    def test_a_fragment_without_an_index_continues_the_last_call(self):
+        calls = []
+        llm.ChatBackend._add(calls, part(0, "a", "bash", '{"command":'))
+        llm.ChatBackend._add(calls, part(None, arguments='"ls"}'))
+        self.assertEqual([c["arguments"] for c in calls], ['{"command":"ls"}'])
+
+    def test_whitespace_after_complete_arguments_is_not_a_call(self):
+        calls = []
+        llm.ChatBackend._add(calls, part(0, "a", "bash", '{"command":"ls"}'))
+        llm.ChatBackend._add(calls, part(0, arguments="\n"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(json.loads(calls[0]["arguments"]), {"command": "ls"})
+
+    def test_an_empty_placeholder_gives_way_to_the_real_arguments(self):
+        calls = []
+        llm.ChatBackend._add(calls, part(0, "a", "bash", "{}"))
+        llm.ChatBackend._add(calls, part(0, arguments='{"command":'))
+        llm.ChatBackend._add(calls, part(0, arguments='"ls"}'))
+        self.assertEqual([c["arguments"] for c in calls], ['{"command":"ls"}'])
+
     def test_dict_and_namespace_provider_fields_are_safe(self):
         ns = SimpleNamespace(
             index=0,
@@ -131,7 +152,7 @@ class ClassificationAndAdaptation(unittest.TestCase):
         self.assertTrue(chat.adapt("reasoning_effort is unsupported"))
         self.assertIsNone(chat.effort)
 
-    def test_chat_closing_call_omits_tools_and_tool_choice(self):
+    def test_chat_closing_call_keeps_the_cached_tools(self):
         class Stream:
             def __aiter__(self):
                 async def chunks():
@@ -168,13 +189,20 @@ class ClassificationAndAdaptation(unittest.TestCase):
                 chat=SimpleNamespace(completions=completions)
             )
             chat.partial = ""
+            before = list(chat.messages)
+            await chat._call(allow_tools=True)
+            turn = completions.options
+            chat.messages = before
             await chat._call(allow_tools=False)
-            self.assertNotIn("tools", completions.options)
-            self.assertNotIn("tool_choice", completions.options)
+            closing = completions.options
+            self.assertEqual(turn.pop("tool_choice"), "auto")
+            self.assertEqual(closing.pop("tool_choice"), "none")
+            self.assertTrue(turn["tools"])
+            self.assertEqual(closing, turn)
 
         asyncio.run(run())
 
-    def test_anthropic_closing_call_omits_tools_and_tool_choice(self):
+    def test_anthropic_closing_call_keeps_the_cached_tools(self):
         class Stream:
             async def __aenter__(self):
                 async def text():
@@ -216,9 +244,16 @@ class ClassificationAndAdaptation(unittest.TestCase):
             chat.max_output = 1024
             chat.client = SimpleNamespace(messages=messages)
             chat.partial = ""
+            before = list(chat.messages)
+            await chat._call(allow_tools=True)
+            turn = messages.options
+            chat.messages = before
             await chat._call(allow_tools=False)
-            self.assertNotIn("tools", messages.options)
-            self.assertNotIn("tool_choice", messages.options)
+            closing = messages.options
+            self.assertEqual(turn.pop("tool_choice"), {"type": "auto"})
+            self.assertEqual(closing.pop("tool_choice"), {"type": "none"})
+            self.assertTrue(turn["tools"])
+            self.assertEqual(closing, turn)
 
         asyncio.run(run())
 

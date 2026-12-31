@@ -18,10 +18,10 @@ optional checker then reviews the files in a new conversation without write
 tools, and the worker fixes what it confirms. Each conversation only grows: past `COMPACT_AT_TOKENS` it restarts from the task and the model's
 own notes, so thought signatures and the prompt cache stay valid.
 
-Independent tool calls returned together by the model run concurrently, capped at
-the protocol's eight outstanding requests. Calls that return images keep those
-images paired with their own result. Closing turns omit tool definitions instead
-of sending a provider-specific "disable tools" choice.
+Tool calls returned together by the model run one at a time, in its order: a
+later one may use a file an earlier one wrote. Turns that must not use tools
+(notes and the closing summary) still send the tool definitions, with
+`tool_choice` set to `none`, so the cached prefix stays the same.
 
 ## Settings (`env` in `submission.yaml`)
 

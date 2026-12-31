@@ -291,3 +291,20 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Fontes consultadas**: `docs/competition.md` e referências/achados já registrados sobre o PLE (arXiv 2610.30537) e o SWE-agent (arXiv 2405.15793); o protocolo permite até oito pedidos simultâneos. O artigo Oppi solicitado não pôde ser carregado neste ambiente.
 - **Validação**: 67 testes unitários passam, incluindo chamadas paralelas limitadas a oito, ordem/imagens pareadas e payloads de fechamento sem opções de ferramenta. `kit check` e dev set não rodaram: o clone vizinho necessário não está acessível nesta sessão.
 - **Score, custo e latência real**: não medidos; nenhum modelo ou tarefa de dev foi executado.
+
+## 021: ferramentas em ordem, cache preservado e entrega grande sem falso defeito (2026-12-31)
+
+- **Origem**: análise dos PRs #1 e #2, que entraram sem `kit check`. Corrige a 020; o resto dos dois PRs fica.
+- **Ferramentas em paralelo (020)**
+  - Quatro `edit_file` no mesmo arquivo respondiam "replaced" e só o último ficava salvo. Gravar um script e rodá-lo na mesma resposta falhava.
+  - Nas 15 conversas gravadas do Neon, 46 de 305 respostas com ferramentas trazem mais de uma chamada, e 5 dessas 46 dependem da ordem.
+  - O ganho seria de no máximo 220 s em 1.643 s de ferramentas; só com leituras, 32 s. As chamadas voltam a rodar em ordem.
+- **Fechamento sem as ferramentas (020)**
+  - As definições vêm antes da conversa no cache; sem elas, o prefixo muda. Isso atingia também as notas de compactação, que nas 7 gravadas leram de 135 mil a 150 mil tokens do cache: de US$ 0,38 a 0,43 a mais por compactação, se nada fosse lido do cache.
+  - A documentação da Anthropic diz que mudar as ferramentas invalida tudo. No Neon é inferência.
+  - Voltam `tools` e `tool_choice: none`. O que dá 400 no Opus é a escolha forçada, não `none`.
+- **Streaming**: fragmento sem id e sem nome abria uma chamada sem nome. Agora continua a anterior, e um `{}` provisório dá lugar aos argumentos reais. Visto só com dados sintéticos.
+- **Entrega grande**: arquivo acima de 10 MB, ou zip que abre em mais de 200 MB, voltava ao agente como defeito. Agora só vai para o log. Se um zip não pôde ser lido, os nomes que faltam também não são cobrados, pois podem estar dentro dele.
+- **Testes**: 11 novos ou reescritos falham no código da 020; 74 de 74 passam.
+- **Infra**: `kit check --cancel-test` passou para Neon e Opus 5.5 com modelo simulado, 40 chamadas ao todo e nenhum HTTP 400. Com compactação forçada, o código da 020 recebe 400 do simulador no Opus, porque ele amarra a assinatura do raciocínio às ferramentas; este código não recebe.
+- **Score e custo**: não medidos.

@@ -323,11 +323,13 @@ class ChatBackend(Backend):
         options: dict[str, Any] = {self.limit_name: self.max_output}
         if self.effort:
             options["reasoning_effort"] = self.effort
-        if allow_tools and self.tools:
+        if self.tools:
+            # the tools stay in every request: they come first in the cached prefix
             options["tools"] = [
                 {"type": "function", "function": dataclasses.asdict(t)}
                 for t in self.tools
             ]
+            options["tool_choice"] = "auto" if allow_tools else "none"
         stream = await self.client.chat.completions.create(
             model=MODEL,
             messages=self.request(),
@@ -411,15 +413,20 @@ class ChatBackend(Backend):
     def _add(calls: list[dict[str, Any]], part: Any) -> None:
         """Adds one streamed piece of a tool call to the call it belongs to.
 
-        IDs are authoritative.  An index is only a hint, and is never enough to
-        merge a piece that begins a second call (parallel providers often reuse
-        index 0).  Argument fragments are merged only while the current JSON
-        object is still incomplete.
+        An id decides.  An index is only a hint: parallel calls often share
+        index 0, so a name after complete arguments starts another call.  A
+        piece with neither id nor name always continues an earlier call.
         """
         def field(obj: Any, name: str, default: Any = None) -> Any:
             if isinstance(obj, dict):
                 return obj.get(name, default)
             return getattr(obj, name, default)
+
+        def complete(text: str) -> bool:
+            try:
+                return isinstance(json.loads(text), (dict, list))
+            except ValueError:
+                return False
 
         index = field(part, "index")
         call_id = field(part, "id") or ""
@@ -437,40 +444,16 @@ class ChatBackend(Backend):
         if call_id:
             target = next((c for c in calls if c["id"] == call_id), None)
         else:
-            candidates = (
-                [c for c in calls if c["index"] == index]
-                if index is not None
-                else [c for c in calls if c["index"] is None]
-            )
-            if candidates:
-                last = candidates[-1]
-
-                def arguments_complete(text: str) -> bool:
-                    if not text:
-                        return False
-                    try:
-                        value = json.loads(text)
-                        return isinstance(value, (dict, list))
-                    except (json.JSONDecodeError, TypeError, ValueError):
-                        return False
-
-                if function_name:
-                    if not last["name"]:
-                        target = last
-                    elif last["name"] == function_name:
-                        if not arguments or not arguments_complete(last["arguments"]):
-                            target = last
-                    # A different name, or arguments for an already-complete
-                    # call, starts a separate call even when the index repeats.
-                elif arguments:
-                    if not arguments_complete(last["arguments"]):
-                        target = last
-                    # A complete previous argument list plus a new argument
-                    # fragment is evidence of a second missing-ID call.
-                else:
-                    # Metadata-only chunks belong to the last call; they must
-                    # not accidentally establish a second call.
-                    target = last
+            same = [c for c in calls if c["index"] == index]
+            last = same[-1] if same else None
+            if not function_name:
+                target = last or (calls[-1] if calls else None)
+            elif last and (
+                not last["name"]
+                or last["name"] == function_name
+                and not (arguments and complete(last["arguments"]))
+            ):
+                target = last
         if target is None:
             target = {
                 "index": index, "id": call_id, "name": "", "arguments": "",
@@ -480,6 +463,8 @@ class ChatBackend(Backend):
         target["extra"] = merged(target["extra"], extra_fields(part, CALL_FIELDS))
         if function:
             target["name"] = target["name"] or function_name
+            if target["arguments"].strip() == "{}" and arguments.lstrip()[:1] == "{":
+                target["arguments"] = ""  # it only held the place of the real ones
             target["arguments"] += arguments
             target["function_extra"] = merged(
                 target["function_extra"], extra_fields(function, FUNCTION_FIELDS)
@@ -573,7 +558,8 @@ class AnthropicBackend(Backend):
         options: dict[str, Any] = {}
         if self.effort:
             options["output_config"] = {"effort": self.effort}
-        if allow_tools and self.tools:
+        if self.tools:
+            # the tools stay in every request: they come first in the cached prefix
             options["tools"] = [
                 {
                     "name": t.name,
@@ -582,6 +568,7 @@ class AnthropicBackend(Backend):
                 }
                 for t in self.tools
             ]
+            options["tool_choice"] = {"type": "auto" if allow_tools else "none"}
         async with self.client.messages.stream(
             model=MODEL,
             max_tokens=self.max_output,
