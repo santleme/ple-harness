@@ -12,7 +12,7 @@ Harness for the PLE competition. Works with Gemini 4 Neon and Claude Opus 5.5.
 | `verify_delivery.py` | Finds the files the task names, and opens the new ones, before a run may end |
 | `taskbridge.py` | Evaluator protocol; the PLE sample, changed to log no task content and to stop at the deadline |
 
-A worker does the task, then reads its files once more against it. Before the run may end, code looks on disk for the files
+A worker does the task. Before the run may end, code looks on disk for the files
 the task names and hands the work back if one is missing or does not open. An
 optional checker then reviews the files in a new conversation without write
 tools, and the worker fixes what it confirms. Each conversation only grows: past `COMPACT_AT_TOKENS` it restarts from the task and the model's
@@ -28,11 +28,11 @@ later one may use a file an earlier one wrote. Turns that must not use tools
 | Variable | Default |
 |---|---|
 | `REASONING_EFFORT` | `max` for Claude, `high` for others |
-| `WORK_MINUTES` | `40`; time for the work itself. A reply already being written may run 15 minutes past it. The final check has 15 minutes of its own |
+| `WORK_MINUTES` | `40`; time for the work itself. A reply already being written may run 15 minutes past it. The final check, if on, has 15 minutes of its own |
 | `VERIFY_ROUNDS` | `0`; `1` adds a review by a fresh agent |
 | `COMPACT_AT_TOKENS` | `150000` |
 | `MAX_OUTPUT_TOKENS` | `64000` |
-| `FINAL_CHECK` | `1` in `submission.yaml`; the worker reads its files once more against the task before they are final |
+| `FINAL_CHECK` | `0`; `1` makes the worker read its files once more against the task before they are final |
 | `VISION` | `1` in `submission.yaml`; gives the agent `view_image` (images and PDF pages) and shows it the images that MCP tools return |
 | `MODEL_API_STYLE` | `anthropic` for Claude with a native endpoint, else `chat` |
 

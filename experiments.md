@@ -321,3 +321,17 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Infra**: `kit check --cancel-test` passou para Neon e Opus 5.5 com modelo simulado, 40 chamadas ao todo e nenhum HTTP 400.
 - **Testes**: 5 novos e 1 alterado falham no código anterior; 79 de 79 passam.
 - **Score e custo**: não medidos; nenhum texto enviado ao modelo mudou.
+
+## 023: baseline real do código atual no Neon (protocolo escrito em 2026-12-31, antes da execução)
+
+- **Por que**: o orçamento de 40 min (016 e 019), os PRs do Copilot e as correções 021 e 022 só rodaram com modelo simulado.
+- **Checagem final desligada** (`FINAL_CHECK=0`), por decisão do usuário: a regra da 011 pedia 6 pares e nenhum foi feito. Os pares que existem são todos positivos, mas não atendem a regra: `fire-test` no GPT +0,048, +0,096 e +0,067 (o último, com o texto atual, não estava registrado aqui), `les-mesh` no Neon +0,098 e `roof-deck` no Neon +0,071. Só volta com ganho líquido por ponto de cota.
+- **Recalcular limites por prompt**: descartado por decisão do usuário, sem medida. A V2, parente próxima, não mudou a nota da `heat`.
+- **Ponte local corrigida** (fora do repositório; a submissão não passa por ela)
+  - O `agy` corta cada resultado em cerca de 10 mil bytes: 112 de 368 nas conversas gravadas. Dividir em blocos ou recursos não evita o corte.
+  - Agora a ponte entrega partes de até 9.500 bytes, e o modelo pede a seguinte com `more_output`, que a própria ponte responde. Nada se perde, e o harness roda sem alteração, com o limite de 30 mil.
+  - Prova com o Helium `low`: três códigos escondidos em 28.799 caracteres; antes, 0 de 3; agora, 3 de 3. A ponte também passou a contar cortes.
+  - Diferença que sobra em relação à submissão: resultado longo custa chamadas a mais.
+- **Desenho**: `roof-deck-design`, Neon `high`, 1 execução, corretor de código. Freio em 8 pontos da cota semanal, 30% da janela de 5 h ou 4 GB livres no C:.
+- **Comparação**: a execução da 015 antes da conferência final deu 0,271 na primeira entrega e 0,286 na última, com US$ 10,14. Uma contra uma, com a ponte diferente: diz onde o código está, não prova ganho.
+- **Leitura fixada antes**: a execução é válida se terminar em `done` e com 0 cortes.
