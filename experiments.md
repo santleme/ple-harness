@@ -283,3 +283,11 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Custo possível**: até 15 min a mais por etapa quando uma resposta está em andamento. Os 15 min são palpite, não medida.
 - **Limite conhecido**: um provedor mudo perto do fim do orçamento é cortado pela tolerância e tratado como fim do tempo, não como queda.
 - **Score e custo**: não medidos.
+
+## 020: chamadas de ferramenta paralelas e fechamento sem tool_choice (2026-12-31)
+
+- **Hipótese**: chamadas independentes de ferramenta emitidas no mesmo turno serializavam esperas externas; executá-las no limite de oito do protocolo reduz a latência do lote. Uma escolha explícita para desativar ferramentas não é necessária no fechamento e evita incompatibilidade entre provedores.
+- **Mudança**: lotes rodam com concorrência máxima de oito, preservando a ordem dos resultados e associando imagens à chamada que as produziu. Turnos sem ferramentas agora omitem as definições das ferramentas e `tool_choice` nos backends Chat e Anthropic.
+- **Fontes consultadas**: `docs/competition.md` e referências/achados já registrados sobre o PLE (arXiv 2610.30537) e o SWE-agent (arXiv 2405.15793); o protocolo permite até oito pedidos simultâneos. O artigo Oppi solicitado não pôde ser carregado neste ambiente.
+- **Validação**: 67 testes unitários passam, incluindo chamadas paralelas limitadas a oito, ordem/imagens pareadas e payloads de fechamento sem opções de ferramenta. `kit check` e dev set não rodaram: o clone vizinho necessário não está acessível nesta sessão.
+- **Score, custo e latência real**: não medidos; nenhum modelo ou tarefa de dev foi executado.

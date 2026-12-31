@@ -321,6 +321,60 @@ class Delivery(unittest.TestCase):
         self.assertEqual(len(prompts), 4)
 
 
+class ParallelToolCalls(unittest.TestCase):
+    def test_batch_runs_eight_at_once_and_keeps_results_and_images_paired(self):
+        class Chat:
+            def results(self, results):
+                self.results_seen = results
+
+        class SessionClock:
+            def time_left(self):
+                return None
+
+        async def run():
+            clock = SessionClock()
+            box, chat = harness.Toolbox(clock, telemetry.Telemetry()), Chat()
+            box.active = box.max_active = 0
+
+            async def run_tool(call, allowed, left):
+                box.active += 1
+                box.max_active = max(box.max_active, box.active)
+                await asyncio.sleep(0.02)
+                box.show("image/png", "a")
+                box.active -= 1
+                return call.name
+
+            box.run = run_tool
+            previous_vision = harness.VISION
+            harness.VISION = True
+            self.addCleanup(setattr, harness, "VISION", previous_vision)
+            agent = object.__new__(harness.Agent)
+            agent.box = box
+            agent.chat = chat
+            agent.session = SessionClock()
+            agent.meter = telemetry.Telemetry()
+            agent.names = {f"tool_{i}" for i in range(10)}
+            agent.deadline = float("inf")
+            calls = [
+                llm.Call(str(i), f"tool_{i}", {})
+                for i in range(10)
+            ]
+
+            await agent.act(llm.Reply(calls=calls, stop="tools"), floor=0)
+
+            self.assertEqual(box.max_active, 8)
+            self.assertEqual(
+                [text for _, text in chat.results_seen],
+                [f"tool_{i}" for i in range(10)],
+            )
+            self.assertEqual(
+                [[image.data for image in call.images] for call in calls],
+                [["a"] for _ in range(10)],
+            )
+
+        asyncio.run(run())
+
+
 class FinalCheck(unittest.TestCase):
     """The worker reads its files once more against the task."""
 

@@ -1,6 +1,7 @@
 """Focused unit tests for provider parsing and error adaptation."""
 
 from types import SimpleNamespace
+import asyncio
 import pathlib
 import sys
 import types
@@ -129,6 +130,97 @@ class ClassificationAndAdaptation(unittest.TestCase):
         chat.messages = []
         self.assertTrue(chat.adapt("reasoning_effort is unsupported"))
         self.assertIsNone(chat.effort)
+
+    def test_chat_closing_call_omits_tools_and_tool_choice(self):
+        class Stream:
+            def __aiter__(self):
+                async def chunks():
+                    yield SimpleNamespace(
+                        usage=None,
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(content="done", tool_calls=[]),
+                                finish_reason="stop",
+                            )
+                        ],
+                    )
+
+                return chunks()
+
+        class Completions:
+            def __init__(self):
+                self.options = None
+
+            async def create(self, **options):
+                self.options = options
+                return Stream()
+
+        async def run():
+            completions = Completions()
+            chat = llm.ChatBackend.__new__(llm.ChatBackend)
+            chat.system = "system"
+            chat.messages = []
+            chat.tools = [llm.Tool("bash", "Run a command", {})]
+            chat.effort = None
+            chat.max_output = 1024
+            chat.limit_name = "max_tokens"
+            chat.client = SimpleNamespace(
+                chat=SimpleNamespace(completions=completions)
+            )
+            chat.partial = ""
+            await chat._call(allow_tools=False)
+            self.assertNotIn("tools", completions.options)
+            self.assertNotIn("tool_choice", completions.options)
+
+        asyncio.run(run())
+
+    def test_anthropic_closing_call_omits_tools_and_tool_choice(self):
+        class Stream:
+            async def __aenter__(self):
+                async def text():
+                    yield "done"
+
+                self.text_stream = text()
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def get_final_message(self):
+                return SimpleNamespace(
+                    stop_reason="end_turn",
+                    content=[SimpleNamespace(type="text", text="done")],
+                    usage=SimpleNamespace(
+                        input_tokens=0,
+                        output_tokens=1,
+                        cache_read_input_tokens=0,
+                        cache_creation_input_tokens=0,
+                    ),
+                )
+
+        class Messages:
+            def __init__(self):
+                self.options = None
+
+            def stream(self, **options):
+                self.options = options
+                return Stream()
+
+        async def run():
+            messages = Messages()
+            chat = llm.AnthropicBackend.__new__(llm.AnthropicBackend)
+            chat.system = "system"
+            chat.messages = [{"role": "user", "content": [{"type": "text", "text": "go"}]}]
+            chat.tools = [llm.Tool("bash", "Run a command", {})]
+            chat.effort = None
+            chat.max_output = 1024
+            chat.client = SimpleNamespace(messages=messages)
+            chat.partial = ""
+            await chat._call(allow_tools=False)
+            self.assertNotIn("tools", messages.options)
+            self.assertNotIn("tool_choice", messages.options)
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":
