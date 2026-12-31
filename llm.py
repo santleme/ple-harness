@@ -323,12 +323,11 @@ class ChatBackend(Backend):
         options: dict[str, Any] = {self.limit_name: self.max_output}
         if self.effort:
             options["reasoning_effort"] = self.effort
-        if self.tools:
+        if allow_tools and self.tools:
             options["tools"] = [
                 {"type": "function", "function": dataclasses.asdict(t)}
                 for t in self.tools
             ]
-            options["tool_choice"] = "auto" if allow_tools else "none"
         stream = await self.client.chat.completions.create(
             model=MODEL,
             messages=self.request(),
@@ -574,7 +573,7 @@ class AnthropicBackend(Backend):
         options: dict[str, Any] = {}
         if self.effort:
             options["output_config"] = {"effort": self.effort}
-        if self.tools:
+        if allow_tools and self.tools:
             options["tools"] = [
                 {
                     "name": t.name,
@@ -583,7 +582,6 @@ class AnthropicBackend(Backend):
                 }
                 for t in self.tools
             ]
-            options["tool_choice"] = {"type": "auto" if allow_tools else "none"}
         async with self.client.messages.stream(
             model=MODEL,
             max_tokens=self.max_output,

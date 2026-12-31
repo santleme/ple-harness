@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import itertools
 import json
 import os
@@ -276,6 +277,10 @@ class Toolbox:
         self.mcp_prompt = ""
         self.meter = meter
         self.images: list[llm.Image] = []  # shown by the call that is running
+        self._call_images: contextvars.ContextVar[list[llm.Image] | None] = (
+            contextvars.ContextVar("tool_call_images", default=None)
+        )
+        self._tool_slots = asyncio.Semaphore(8)
 
     async def connect(self) -> None:
         servers: dict[str, list[str]] = {}
@@ -472,7 +477,8 @@ class Toolbox:
             return False
         if not data or len(data) > IMAGE_BYTES * 4 / 3 + 4:
             return False
-        self.images.append(llm.Image(mime, data))
+        images = self._call_images.get()
+        (images if images is not None else self.images).append(llm.Image(mime, data))
         return True
 
     async def view_image(self, path: str, page: int = 1, dpi: int = 110) -> str:
@@ -628,15 +634,25 @@ class Agent:
             last.error = "your reply hit the output limit; write large files in parts"
         results = []
         self.box.images = []
-        for call in reply.calls:
+
+        async def run_one(call: Call) -> tuple[Call, str, list[llm.Image]]:
+            images: list[llm.Image] = []
+            token = self.box._call_images.set(images)
             started = time.monotonic()
-            before = len(self.box.images)
             try:
-                text = await self.box.run(call, self.names, self.command_time(floor))
-                results.append((call, text))
+                async with self.box._tool_slots:
+                    text = await self.box.run(
+                        call, self.names, self.command_time(floor)
+                    )
+                return call, text, images
             finally:
+                self.box._call_images.reset(token)
                 self.meter.tool(time.monotonic() - started)
-            call.images = self.box.images[before:]
+
+        completed = await asyncio.gather(*(run_one(call) for call in reply.calls))
+        for call, text, images in completed:
+            call.images = images
+            results.append((call, text))
         if self.left() != float("inf"):
             call, text = results[-1]
             minutes = max(0, int((self.left() - floor) // 60))
