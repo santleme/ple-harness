@@ -279,6 +279,7 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
   - Em texto de uma linha só, o comando sugerido devolvia o mesmo corte. Agora, com linhas longas, o aviso usa bytes: `tail -c +N arquivo | head -c M`.
   - Meio emoji na saída trocava o resultado inteiro por um erro. Agora só o caractere inválido é trocado, antes de salvar e de enviar ao modelo.
 - **Testes**: 11 novos, 10 deles falham no código anterior; 39 de 39 passam.
+- **Infra**: `kit check --cancel-test` passou para Neon e Opus 5.5 com modelo simulado, 20 chamadas em cada e nenhum HTTP 400.
 - **Custo possível**: até 15 min a mais por etapa quando uma resposta está em andamento. Os 15 min são palpite, não medida.
 - **Limite conhecido**: um provedor mudo perto do fim do orçamento é cortado pela tolerância e tratado como fim do tempo, não como queda.
 - **Score e custo**: não medidos.
