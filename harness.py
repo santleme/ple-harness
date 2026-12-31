@@ -138,7 +138,12 @@ Before this is final, go back to the task:
 </task>
 
 Open your delivered files as they are on disk and read them as the person who \
-will act on them. Then correct the files themselves where any of this fails:
+will act on them. For design or calculation work, independently recompute \
+every hard numeric limit from the delivered values with code, compare the \
+unrounded result and units to the governing threshold, and verify that the \
+stated rounding does not hide a violation. If a limit fails, correct the \
+deliverable and rerun the check. Then correct the files themselves where any \
+of this fails:
 - Each thing the task asks for is answered in the deliverable in plain words, \
 with its source. The reader never has to infer a conclusion from numbers.
 - Each finding says what explains it, what it does and does not establish, and \
@@ -292,8 +297,8 @@ class Toolbox:
                 )
                 await client.initialize()
                 tools = await client.list_tools()
-            except (taskbridge.TaskError, RuntimeError, ValueError, KeyError) as exc:
-                await self.session.log(f"MCP server {label} unavailable: {exc}")
+            except (taskbridge.TaskError, RuntimeError, ValueError, KeyError):
+                await self.session.log(f"MCP server {label} unavailable")
                 continue
             for t in tools:
                 base = re.sub(r"[^A-Za-z0-9_-]", "_", f"{label}__{t['name']}")[:60]
@@ -334,7 +339,9 @@ class Toolbox:
         name, args = call.name, call.arguments
         if args is None:
             return f"error: {call.error}; send the call again"
-        await self.session.log(f"{name} {json.dumps(args)[:400]}")
+        await self.session.log(
+            f"tool call: {name} ({', '.join(sorted(args))})"
+        )
         if name not in allowed:
             return f"error: there is no tool named {name}"
         try:
@@ -388,8 +395,8 @@ class Toolbox:
         if not source:
             try:
                 await self.session.write_file(file, text)
-            except taskbridge.TaskError as exc:
-                await self.session.log(f"long result not saved: {exc}")
+            except taskbridge.TaskError:
+                await self.session.log("long result not saved")
                 where = "they were not saved; run it again for less at a time"
         note = f"[... {tail - head} characters cut; {where} ]"
         return f"{text[:head]}\n{note}\n{text[tail:]}"
@@ -673,8 +680,8 @@ class Agent:
             if self.follow_up:
                 return text if done else ""
             return text or (self.session.final_message if self.public else "")
-        except (OutOfTime, ModelError) as exc:
-            await self.session.log(f"no final summary: {exc}")
+        except (OutOfTime, ModelError):
+            await self.session.log("no final summary")
             if self.follow_up:
                 return ""
             text = self.chat.partial.strip()
@@ -706,7 +713,7 @@ class Agent:
             except asyncio.TimeoutError:
                 raise OutOfTime("Time is almost up.") from None
             except ModelError as exc:
-                await self.session.log(f"model call failed ({exc.kind}): {str(exc)[:500]}")
+                await self.session.log(f"model call failed ({exc.kind})")
                 if (
                     exc.kind == "context"
                     and kind != "notes"  # `compact` restarts without them
@@ -777,7 +784,7 @@ async def ask_again(worker: Agent, message: str, floor: float) -> str:
     try:
         return await worker.run(floor)
     except ModelError as exc:
-        await worker.session.log(f"follow-up stopped: {exc}")
+        await worker.session.log(f"follow-up stopped ({exc.kind})")
         return ""
     finally:
         worker.allow(float("inf"))
@@ -791,8 +798,8 @@ async def settle_delivery(worker: Agent, floor: float) -> str:
             break
         try:
             problems = await worker.box.delivery_problems()
-        except (taskbridge.TaskError, KeyError, ValueError) as exc:
-            await worker.session.log(f"delivery not checked: {exc}")
+        except (taskbridge.TaskError, KeyError, ValueError):
+            await worker.session.log("delivery not checked")
             break
         await worker.session.log(f"delivery: {len(problems)} problem(s)")
         if not problems or problems == before:  # seen, and left as it is
@@ -817,8 +824,8 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
     wrap_up, kept, settle, floor, work, rounds = time_budget(total)
     try:
         await box.mark_start()
-    except taskbridge.TaskError as exc:
-        await session.log(f"start not marked: {exc}")
+    except taskbridge.TaskError:
+        await session.log("start not marked")
 
     worker = Agent(
         session,
@@ -866,9 +873,9 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
         try:
             gaps = await checker.run(floor)
         except ModelError as exc:
-            await session.log(f"review failed: {exc}")
+            await session.log(f"review failed ({exc.kind})")
             break
-        await session.log(f"review: {gaps[:2000]}")
+        await session.log(f"review findings: {len(gaps)} characters")
         if not gaps or re.fullmatch(r"\W*PASS\W*", gaps):
             break
         meter.phase("worker/fix")

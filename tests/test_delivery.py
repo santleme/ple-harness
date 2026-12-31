@@ -52,6 +52,7 @@ class Session:
         self.instruction, self.workdir = instruction, workdir
         self.limits, self.mcp_servers, self.final_message = {}, [], ""
         self.deadline = time.monotonic() + seconds
+        self.logs = []
 
     def time_left(self):
         return self.deadline - time.monotonic()
@@ -78,7 +79,7 @@ class Session:
             raise taskbridge.TaskError(str(exc)) from exc
 
     async def log(self, text):
-        pass
+        self.logs.append(text)
 
     async def usage(self, *args):
         pass
@@ -242,6 +243,61 @@ class DeliveryInspection(unittest.TestCase):
         )
         self.assertTrue(any("over the 10 MB" in problem for problem in problems))
 
+    def test_tool_audit_keeps_metadata_but_not_argument_values(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as workdir:
+                session = Session("Write report.txt.", workdir)
+                box = harness.Toolbox(session, telemetry.Telemetry())
+                secret = "task-derived private deliverable text"
+                result = await box.run(
+                    llm.Call(
+                        "1",
+                        "write_file",
+                        {"path": "report.txt", "content": secret},
+                    ),
+                    {"write_file"},
+                    60,
+                )
+                self.assertIn("now holds", result)
+                self.assertEqual(
+                    pathlib.Path(workdir, "report.txt").read_text(),
+                    secret,
+                )
+                self.assertEqual(
+                    session.logs,
+                    ["tool call: write_file (content, path)"],
+                )
+                self.assertNotIn(secret, "\n".join(session.logs))
+
+        asyncio.run(run())
+
+    def test_reviewer_response_is_not_written_to_task_logs(self):
+        logs = []
+        original_log = Session.log
+        self.addCleanup(setattr, Session, "log", original_log)
+
+        async def capture_log(session, text):
+            logs.append(text)
+
+        Session.log = capture_log
+        old_rounds, old_final_check = harness.VERIFY_ROUNDS, harness.FINAL_CHECK
+        self.addCleanup(setattr, harness, "VERIFY_ROUNDS", old_rounds)
+        self.addCleanup(setattr, harness, "FINAL_CHECK", old_final_check)
+        harness.VERIFY_ROUNDS, harness.FINAL_CHECK = 1, False
+        private_finding = "review-only task-derived detail"
+        answer, _, _ = run(
+            "Write a.csv.",
+            [
+                bash("echo 1 > a.csv"),
+                say("Delivered."),
+                say(f"1. {private_finding}"),
+                say("Fixed."),
+            ],
+        )
+        self.assertEqual(answer, "Fixed.")
+        self.assertTrue(any("review findings:" in line for line in logs))
+        self.assertNotIn(private_finding, "\n".join(logs))
+
 
 class Delivery(unittest.TestCase):
     def test_a_finished_run_costs_no_extra_call(self):
@@ -390,6 +446,7 @@ class FinalCheck(unittest.TestCase):
         )
         self.assertEqual((answer, len(prompts)), ("Second.", 3))
         self.assertIn(self.TASK, prompts[2])
+        self.assertIn("independently recompute every hard numeric limit", prompts[2])
 
     def test_a_model_failure_keeps_the_earlier_answer(self):
         failure = llm.ModelError("fatal", "gone")
