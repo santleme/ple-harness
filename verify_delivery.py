@@ -12,11 +12,13 @@ import json
 import posixpath
 import re
 import shlex
+import stat
 import zipfile
+import zlib
 
 SUFFIXES = (
     "zip docx xlsx xlsm pptx pdf csv json md txt html xml yaml yml py ifc dxf step"
-    " stl png svg"
+    " stl png svg 3mf obj glb gltf ipynb ods ino sh"
 ).split()
 # not `<P>.dxf`, `{P}.dxf` or `*.dxf`, which stand for several files
 NAMED = re.compile(
@@ -25,6 +27,9 @@ NAMED = re.compile(
 SKIPPED = "/proc /sys /dev /tmp /var /run /usr /etc /opt /lib /root/.cache".split()
 SPLIT = "=== named ==="
 MAX_UNPACKED_BYTES = 200_000_000
+MAX_ARCHIVE_MEMBERS = 10_000
+MAX_COMPRESSION_RATIO = 1_000
+MIN_BOMB_MEMBER_BYTES = 1_000_000
 CELL_ERRORS = re.compile(rb'<c [^>]*t="e"[^>]*>.*?<v>([^<]*)</v>', re.S)
 
 
@@ -59,9 +64,26 @@ def members(data: bytes) -> set[str]:
     """The base names inside a zip archive; none if it is not one."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            return {posixpath.basename(n) for n in archive.namelist()}
-    except zipfile.BadZipFile:
+            return {
+                posixpath.basename(info.filename.replace("\\", "/"))
+                for info in archive.infolist()
+                if not info.is_dir() and not _unsafe_member(info)
+            }
+    except (zipfile.BadZipFile, OSError):
         return set()
+
+
+def _unsafe_member(info: zipfile.ZipInfo) -> bool:
+    """Whether an archive member name or mode is unsafe to treat as a file."""
+    name = info.filename.replace("\\", "/")
+    mode = info.external_attr >> 16
+    kind = stat.S_IFMT(mode)
+    return (
+        name.startswith("/")
+        or bool(re.match(r"^[A-Za-z]:", name))
+        or ".." in name.split("/")
+        or (kind not in (0, stat.S_IFREG, stat.S_IFDIR))
+    )
 
 
 def inspect(name: str, data: bytes, depth: int = 0) -> list[str]:
@@ -79,7 +101,16 @@ def inspect(name: str, data: bytes, depth: int = 0) -> list[str]:
             return [f"{name} is not a PDF"]
         elif suffix in (".zip", ".xlsx", ".xlsm", ".docx", ".pptx"):
             return _archive(name, data, suffix, depth)
-    except (ValueError, csv.Error, zipfile.BadZipFile, RuntimeError, EOFError) as exc:
+    except (
+        ValueError,
+        csv.Error,
+        zipfile.BadZipFile,
+        RuntimeError,
+        EOFError,
+        OSError,
+        zlib.error,
+        NotImplementedError,
+    ) as exc:
         return [f"{name} does not open: {exc}"]
     return []
 
@@ -87,21 +118,40 @@ def inspect(name: str, data: bytes, depth: int = 0) -> list[str]:
 def _archive(name: str, data: bytes, suffix: str, depth: int) -> list[str]:
     problems: list[str] = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        infos = [i for i in archive.infolist() if not i.is_dir()]
-        if sum(i.file_size for i in infos) > MAX_UNPACKED_BYTES:
-            return []  # too large to open here; the agent's own checks remain
+        all_infos = archive.infolist()
+        infos = [i for i in all_infos if not i.is_dir()]
+        unsafe = [i.filename for i in all_infos if _unsafe_member(i)]
+        if unsafe:
+            problems.append(
+                f"{name} contains unsafe archive member(s): " + ", ".join(unsafe[:10])
+            )
+        if (
+            len(all_infos) > MAX_ARCHIVE_MEMBERS
+            or sum(i.file_size for i in infos) > MAX_UNPACKED_BYTES
+            or any(
+                i.file_size >= MIN_BOMB_MEMBER_BYTES
+                and i.file_size / max(i.compress_size, 1) > MAX_COMPRESSION_RATIO
+                for i in infos
+            )
+        ):
+            return problems + [f"{name} is too large to inspect safely"]
         broken = archive.testzip()
         if broken:
-            return [f"{name}: {broken} is damaged"]
+            return problems + [f"{name}: {broken} is damaged"]
         if suffix == ".zip":
             if not infos:
-                return [f"{name} holds no files"]
+                return problems + [f"{name} holds no files"]
             for info in infos if depth == 0 else []:
+                if _unsafe_member(info):
+                    continue
                 member = archive.read(info)
                 problems += inspect(f"{name}/{info.filename}", member, depth + 1)
         elif suffix in (".xlsx", ".xlsm"):
             for info in infos:
-                if info.filename.startswith("xl/worksheets/"):
+                if (
+                    not _unsafe_member(info)
+                    and info.filename.startswith("xl/worksheets/")
+                ):
                     found = CELL_ERRORS.findall(archive.read(info))
                     if found:
                         kinds = ", ".join(sorted({f.decode("utf-8", "replace") for f in found}))

@@ -49,8 +49,14 @@ import time
 from typing import Any
 import urllib.parse
 
-from websockets.asyncio.server import serve as _ws_serve
-from websockets.exceptions import ConnectionClosed
+try:
+  from websockets.asyncio.server import serve as _ws_serve
+  from websockets.exceptions import ConnectionClosed
+except ModuleNotFoundError:
+  _ws_serve = None
+
+  class ConnectionClosed(Exception):
+    """Fallback used only when the optional WebSocket dependency is absent."""
 
 # Limits the evaluator enforces (docs/protocol.md). It counts a message past one
 # of them as malformed, or closes the connection.
@@ -205,8 +211,22 @@ class Session:
     future = asyncio.get_running_loop().create_future()
     self._waiting[rid] = future
     try:
-      try:
+      async def send_and_wait():
         await self._send(frame)
+        return await future
+
+      left = self.time_left()
+      try:
+        if left is None:
+          return await send_and_wait()
+        if left <= 0:
+          raise Cancelled()
+        return await asyncio.wait_for(send_and_wait(), timeout=left)
+      except asyncio.TimeoutError:
+        self.cancelled.set()
+        if not future.done():
+          future.set_exception(Cancelled())
+        raise Cancelled() from None
       except ConnectionClosed:
         self.cancelled.set()
         if future.done() and not future.cancelled():
@@ -214,7 +234,6 @@ class Session:
           # asyncio logs it as never retrieved
           future.exception()
         raise Cancelled() from None
-      return await future
     finally:
       self._waiting.pop(rid, None)
 
@@ -523,14 +542,22 @@ def mcp_allows(url: str, servers: list[dict[str, Any]]) -> bool:
   Returns:
     `True` if the evaluator permits an `http` request to `url`, else `False`.
   """
+  if not isinstance(url, str):
+    return False
   try:
     path = urllib.parse.urlsplit(url).path
-  except ValueError:
+  except (TypeError, ValueError):
     return False
-  decoded = urllib.parse.unquote(path)
+  decoded = path
+  for _ in range(4):
+    next_decoded = urllib.parse.unquote(decoded)
+    if next_decoded == decoded:
+      break
+    decoded = next_decoded
   if (
       "%2f" in path.lower()
       or "%5c" in path.lower()
+      or re.search(r"%25(?:2e|2f|5c)", path.lower()) is not None
       or "\\" in path
       or ";" in decoded
       or {".", ".."} & set(decoded.split("/"))
@@ -582,11 +609,16 @@ async def _session(ws: Any, handler: Any) -> None:
     done, _ = await asyncio.wait(
         {work, stop}, return_when=asyncio.FIRST_COMPLETED
     )
-    exc = (
-        work.exception()
-        if work in done and not work.cancelled()
-        else Cancelled()
-    )
+    # Cancellation wins when a cancel frame races with an exception or
+    # successful return from the handler.
+    if stop in done:
+      exc = Cancelled()
+    else:
+      exc = (
+          work.exception()
+          if work in done and not work.cancelled()
+          else Cancelled()
+      )
     if exc is None:
       answer = work.result()
       await session.send({
@@ -1053,21 +1085,28 @@ class MCPClient:
       raise MCPError(
           f"{method}: the answer is larger than the protocol carries"
       )
-    for key, value in reply["headers"].items():
-      if key.lower() == "mcp-session-id":
-        self.headers["Mcp-Session-Id"] = value
-    if notify:
-      return None
     body = reply["body"].decode("utf-8", "replace")
     if reply["status"] >= 400:
       raise MCPError(f"{method}: HTTP {reply['status']}: {body[:300]!r}")
-    for answer in self.messages(body):
-      if answer.get("id") == message["id"]:
-        if "error" in answer:
-          raise MCPError(f"{method}: {answer['error']}")
-        return (
-            answer["result"] if isinstance(answer.get("result"), dict) else {}
-        )
+    for key, value in reply["headers"].items():
+      if key.lower() == "mcp-session-id" and isinstance(value, str) and value:
+        self.headers["Mcp-Session-Id"] = value
+    if notify:
+      return None
+    matches = [
+        answer
+        for answer in self.messages(body)
+        if answer.get("id") == message["id"]
+    ]
+    if len(matches) > 1:
+      raise MCPError(f"{method}: duplicate answer for JSON-RPC id {message['id']}")
+    if matches:
+      answer = matches[0]
+      if "error" in answer:
+        raise MCPError(f"{method}: {answer['error']}")
+      return (
+          answer["result"] if isinstance(answer.get("result"), dict) else {}
+      )
     raise MCPError(f"{method}: no answer in {body[:300]!r}")
 
   @staticmethod
@@ -1081,28 +1120,44 @@ class MCPClient:
       List of parsed JSON-RPC message dictionaries found in `body`.
     """
     text = body.strip()
-    if text.startswith(("{", "[")):
+    chunks = []
+    has_sse = any(
+        line == "data" or line.startswith("data:")
+        for line in re.split(r"\r\n|\r|\n", text)
+    )
+    if has_sse:
+      data_lines: list[str] = []
+
+      def flush() -> None:
+        if data_lines:
+          chunks.append("\n".join(data_lines))
+          data_lines.clear()
+
+      for line in re.split(r"\r\n|\r|\n", text):
+        if not line:
+          flush()
+        elif line.startswith(":"):
+          continue
+        elif line.startswith("data:"):
+          data_lines.append(line[5:].lstrip(" "))
+        elif line == "data":
+          data_lines.append("")
+        elif data_lines and not line.startswith(("event:", "id:", "retry:")):
+          # Unknown SSE fields do not belong to the event data.
+          continue
+      flush()
+    elif text.startswith(("{", "[")):
       chunks = [text]
-    else:
-      chunks = [
-          "\n".join(
-              line[5:].lstrip()
-              for line in block.splitlines()
-              if line.startswith("data:")
-          )
-          for block in re.split(r"\r?\n\r?\n", text)
-      ]
     found = []
     for chunk in filter(None, chunks):
       try:
         data = json.loads(chunk)
       except ValueError:
         continue
-      found += [
-          m
-          for m in (data if isinstance(data, list) else [data])
-          if isinstance(m, dict)
-      ]
+      for m in data if isinstance(data, list) else [data]:
+        if not isinstance(m, dict):
+          continue
+        found.append(m)
     return found
 
   async def initialize(self) -> dict[str, Any]:

@@ -42,6 +42,7 @@ DIRECT_MCP_CHARS, DIRECT_MCP_TOOLS = 40_000, 100
 WRAP_UP_SEC = 180  # kept for the final summary; a quarter of a short task
 MIN_CHECK_SEC = 900  # tasks shorter than this are not reviewed
 CHECK_SHARE = 0.2  # of the time, kept for the review and its fixes
+MIN_WORK_SEC = 60  # leave enough time to make useful progress on short tasks
 RETRY_WAITS = (5, 15, 30, 60, 120)  # the last one repeats until the time runs out
 START_MARK = "/tmp/.ple-start"  # files newer than this one are the agent's
 IMAGE_BYTES = 3_700_000  # 5 MB in base64, the smallest limit among the providers
@@ -173,6 +174,30 @@ how far the work got.)"""
 def spec(name: str, description: str, required: list[str], **properties: Any) -> Tool:
     schema = {"type": "object", "properties": properties, "required": required}
     return Tool(name, description, schema)
+
+
+def time_budget(total: float | None) -> tuple[float, float, float, float, float, int]:
+    """Allocate task time to work, delivery, checks, and the final wrap-up."""
+    configured_rounds = max(0, VERIFY_ROUNDS)
+    if total is None:
+        wrap_up, kept, settle = WRAP_UP_SEC, 0.0, 0.0
+        floor = wrap_up
+        return wrap_up, kept, settle, floor, max(0.0, WORK_SEC), configured_rounds
+
+    total = max(0.0, total)
+    wrap_up = min(WRAP_UP_SEC, total / 4)
+    settle = DELIVERY_SEC if total >= MIN_CHECK_SEC else 0.0
+    minimum_work = min(MIN_WORK_SEC, max(0.0, total - wrap_up))
+    available_for_checks = max(0.0, total - wrap_up - settle - minimum_work)
+    rounds = (
+        configured_rounds
+        if total >= MIN_CHECK_SEC and available_for_checks >= 120
+        else 0
+    )
+    kept = min(CHECK_SHARE * total, available_for_checks) if rounds else 0.0
+    floor = wrap_up + kept + settle
+    work = min(max(0.0, WORK_SEC), max(0.0, total - floor))
+    return wrap_up, kept, settle, floor, work, rounds
 
 
 TEXT = {"type": "string"}
@@ -427,8 +452,9 @@ class Toolbox:
         for path in sorted(new & known | {p for p in new if p.endswith(".zip")})[:20]:
             try:
                 data = await self.session.read_file(path)
-            except taskbridge.TaskError:
-                continue  # over 10 MB, or gone since
+            except taskbridge.TaskError as exc:
+                problems.append(f"{path} could not be inspected: {exc}")
+                continue
             problems += await asyncio.to_thread(verify_delivery.inspect, path, data)
             inside |= verify_delivery.members(data)
         present = {posixpath.basename(p) for p in known} | inside
@@ -542,15 +568,17 @@ class Agent:
         The step's own end only keeps new calls from starting; one that is
         running gets GRACE_SEC more, but never the task's last `floor` seconds.
         """
+        floor = max(0.0, floor)
         step = self.deadline - time.monotonic() + GRACE_SEC
         left = self.session.time_left()
-        return (step if left is None else min(left, step)) - floor
+        return max(0.0, (step if left is None else min(left, step)) - floor)
 
     def command_time(self, floor: float) -> float:
         """Seconds a command may take: the step's, or COMMAND_SEC at its end."""
+        floor = max(0.0, floor)
         step = max(self.left() - floor, COMMAND_SEC)
         left = self.session.time_left()
-        return step if left is None else min(step, left - floor)
+        return max(0.0, step if left is None else min(step, left - floor))
 
     def say(self, text: str, final: bool) -> str:
         """Keeps `text` as the task's final message.
@@ -743,7 +771,7 @@ async def settle_delivery(worker: Agent, floor: float) -> str:
     """Hands the work back while a deliverable is missing or does not open."""
     answer, before = "", None
     for _ in range(DELIVERY_ROUNDS):
-        if worker.left() - floor < 120:
+        if max(0.0, worker.left() - max(0.0, floor)) < 120:
             break
         try:
             problems = await worker.box.delivery_problems()
@@ -770,12 +798,7 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
     )
     box = Toolbox(session, meter)
     await box.connect()
-    wrap_up = WRAP_UP_SEC if total is None else min(WRAP_UP_SEC, total / 4)
-    rounds = VERIFY_ROUNDS if total is None or total >= MIN_CHECK_SEC else 0
-    kept = CHECK_SHARE * (total or 0) if rounds else 0.0
-    settle = DELIVERY_SEC if total is not None and total >= MIN_CHECK_SEC else 0
-    floor = wrap_up + kept + settle
-    work = WORK_SEC if total is None else min(WORK_SEC, total - floor)
+    wrap_up, kept, settle, floor, work, rounds = time_budget(total)
     try:
         await box.mark_start()
     except taskbridge.TaskError as exc:
