@@ -1,0 +1,109 @@
+"""Draws the writeup's figures. Every number is in experiments.md (entry in brackets)."""
+import os
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures")
+INK, GREY, BLUE, RED = "#1f2933", "#9aa5b1", "#2563eb", "#d9480f"
+plt.rcParams.update({"font.size": 12, "axes.spines.top": False, "axes.spines.right": False,
+                     "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": GREY})
+
+
+def save(fig, name):
+    fig.savefig(f"{OUT}/{name}.png", dpi=160, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+
+
+def register():
+    # [015] three public entries regraded after adding only the missing register rows
+    before, after = [0.357, 0.329, 0.371], [0.846, 0.831, 0.830]
+    fig, ax = plt.subplots(figsize=(9, 3.6))
+    for y, (b, a) in enumerate(zip(before, after)):
+        ax.plot([b, a], [y, y], color=GREY, lw=3, zorder=1)
+        ax.scatter(b, y, s=130, color=RED, zorder=2)
+        ax.scatter(a, y, s=130, color=BLUE, zorder=2)
+        ax.text(b - 0.02, y, f"{b:.2f}", ha="right", va="center", color=RED)
+        ax.text(a + 0.02, y, f"{a:.2f}", ha="left", va="center", color=BLUE)
+    ax.set_yticks(range(3), ["Public entry A", "Public entry B", "Public entry C"])
+    ax.set_ylim(2.6, -0.6)
+    ax.set_xlim(0, 1)
+    ax.set_xlabel("Score on the roof-deck task")
+    ax.set_title("Same design, 2 or 3 more rows of paperwork", loc="left", weight="bold")
+    save(fig, "register")
+
+
+def budget():
+    # (US$ at Neon list price, score) before and after one step
+    checks = {"Memo, mesh (Neon) [013]": ((3.80, 0.524), (5.20, 0.622)),
+              "Memo, fire test, run 1 (GPT) [004]": ((0.54, 0.484), (0.70, 0.532)),
+              "Memo, fire test, run 2 (GPT) [004]": ((0.71, 0.452), (0.95, 0.548)),
+              "Design, roof deck (Neon) [017]": ((10.13, 0.286), (11.24, 0.357))}
+    other = {"Roof deck, 36 more minutes [016]": ((4.80, 0.271), (10.13, 0.286)),
+             "Roof deck, after first delivery [023]": ((5.28, 0.329), (7.41, 0.329)),
+             "Heat rejection, open reviewer [003, 005]": ((2.51, 0.386), (4.58, 0.386)),
+             "Solar memo, open reviewer [004]": ((0.82, 0.918), (1.32, 0.918))}
+    fig, ax = plt.subplots(figsize=(9, 5))
+    for group, color, label in ((other, GREY, "More work, or an open reviewer"),
+                                (checks, BLUE, "Final check against the task")):
+        for i, (a, b) in enumerate(group.values()):
+            ax.annotate("", b, a, arrowprops={"arrowstyle": "-|>", "color": color, "lw": 2.5})
+            ax.scatter(*a, color=color, s=28)
+            if i == 0:
+                ax.plot([], [], color=color, lw=2.5, label=label)
+    for x, y, t in ((3.9, 0.64, "mesh memo"), (1.0, 0.50, "fire-test memo\n(2 runs)"), (1.45, 0.91, "solar memo"),
+                    (2.6, 0.40, "heat rejection"), (9.6, 0.375, "roof deck"), (6.6, 0.245, "roof deck"), (5.5, 0.342, "roof deck")):
+        ax.text(x, y, t, fontsize=10, color=INK)
+    ax.set_xlim(0, 12)
+    ax.set_ylim(0.2, 1)
+    ax.set_xlabel("Cost of the run so far (US$, Gemini 4 Neon list price)")
+    ax.set_ylabel("Task score")
+    ax.set_title("What the next dollar buys, inside a single run", loc="left", weight="bold")
+    ax.legend(frameon=False, loc="upper right")
+    save(fig, "budget")
+
+
+def losses():
+    # share of the task's points: kept, and lost by cause
+    rows = [("Roof deck, Neon [023]", 0.329, 0.517, 0.154, "gate closed by credits missing"),
+            ("Mesh memo, Neon [013]", 0.622, 17 / 82, 1 - 0.622 - 17 / 82, "question left open")]
+    fig, ax = plt.subplots(figsize=(9, 2.9))
+    for y, (_, kept, main, rest, text) in enumerate(rows):
+        ax.barh(y, kept, color=BLUE)
+        ax.barh(y, main, left=kept, color=RED)
+        ax.barh(y, rest, left=kept + main, color="#e4e7eb")
+        ax.text(kept / 2, y, f"kept {kept:.2f}", ha="center", va="center", color="white")
+        ax.text(kept + main / 2, y, f"{text}\n{main:.2f}", ha="center", va="center", color="white", fontsize=9)
+        ax.text(kept + main + rest / 2, y, f"other\n{rest:.2f}", ha="center", va="center", fontsize=9)
+    ax.set_yticks(range(len(rows)), [r[0].split(" [")[0] for r in rows])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1)
+    ax.set_xlabel("Share of the task's score")
+    ax.set_title("In these two tasks, most of the loss is reporting", loc="left", weight="bold")
+    save(fig, "losses")
+
+
+def architecture():
+    fig, ax = plt.subplots(figsize=(11, 3.6))
+    ax.axis("off")
+    ax.set_xlim(0, 11)
+    ax.set_ylim(0, 3.6)
+    boxes = [(0.1, "Task\n+ files", "white"), (2.35, "Worker\none conversation,\n40-minute budget", "#dbeafe"),
+             (5.15, "Final check\nsame conversation,\ntask text again", "#dbeafe"), (7.95, "Delivery check\ncode only: files exist\nand open", "#e4e7eb")]
+    width = [1.6, 2.2, 2.2, 2.2]
+    for (x, text, color), w in zip(boxes, width):
+        ax.add_patch(FancyBboxPatch((x, 1.7), w, 1.2, boxstyle="round,pad=0.05", fc=color, ec=INK))
+        head, _, body = text.partition("\n")
+        ax.text(x + w / 2, 2.62, head, ha="center", va="center", weight="bold")
+        ax.text(x + w / 2, 2.12, body, ha="center", va="center", fontsize=10)
+    for a, b in ((1.78, 2.27), (4.63, 5.07), (7.43, 7.87)):
+        ax.annotate("", (b, 2.3), (a, 2.3), arrowprops={"arrowstyle": "-|>", "color": INK, "lw": 1.8})
+    ax.annotate("", (3.45, 1.6), (9.05, 1.6), arrowprops={"arrowstyle": "-|>", "color": RED, "lw": 1.8, "connectionstyle": "arc3,rad=-0.22"})
+    ax.text(6.25, 0.55, "missing or broken file: back to the worker, at most twice", ha="center", color=RED, fontsize=10)
+    ax.text(3.45, 3.2, "past 150k tokens: restart from the task and the model's own notes", ha="center", fontsize=9.5)
+    save(fig, "architecture")
+
+
+for draw in (register, budget, losses, architecture):
+    draw()
