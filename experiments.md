@@ -366,3 +366,18 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
   - Cobertura: até 4 pontos, destrava as 29 tarefas; 5 ou mais, não basta.
   - Nota: compara com 0,329. Uma execução não separa queda de ruído; só uma nota perto de zero ou uma entrega inválida reprova o corte.
 - **Opus 5.5 pelo `agy`**: texto longo, chamadas paralelas e imagem funcionam (3 de 3 códigos, todas as respostas certas). Mas dois diálogos curtos levaram a cota semanal de Claude de 100% para 93%, então ela não cobre nem uma tarefa. A API real segue sem teste: não há chave nesta máquina.
+- **Resultado** (commit `c211680`): **0,271**, terminou em `done`, 0 cortes da ponte. O corte disparou uma vez, na primeira entrega completa.
+
+| | 023, sem corte | 024, com corte |
+|---|--:|--:|
+| Nota | 0,329 | 0,271 |
+| Custo | US$ 7,41 | US$ 6,16 (−17%) |
+| Cota semanal | 7 pontos | 5 a 6 (31 para 26; uma leitura marcou 25) |
+| Primeira entrega, desde a primeira resposta | cerca de 25 min | cerca de 34 min |
+| Famílias sem crédito no registro | 3 | 7 |
+| `objective_raw` | 0,767 | 0,752 |
+
+- **Leitura pela regra fixada**: não destrava a cobertura (passou de 4 pontos). A nota não reprova o corte, mas é menor, e uma execução contra uma não separa isso de ruído.
+- **Por que economizou menos que o previsto**: com o novo texto o modelo entregou mais tarde. Parte do refino saiu de depois da entrega para antes dela.
+- **O que zera `G` agora**: só o registro (H01, H05, H08, H11, H12, H15 e H21). A H19 passou, então o erro do 74,2 não acontece sempre: 2 de 3 execuções no Neon.
+- **Efeito colateral**: nada fica salvo até o fim; uma interrupção antes disso valeria zero.
