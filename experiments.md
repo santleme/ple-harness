@@ -291,3 +291,18 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Fontes consultadas**: `docs/competition.md` e referências/achados já registrados sobre o PLE (arXiv 2610.30537) e o SWE-agent (arXiv 2405.15793); o protocolo permite até oito pedidos simultâneos. O artigo Oppi solicitado não pôde ser carregado neste ambiente.
 - **Validação**: 67 testes unitários passam, incluindo chamadas paralelas limitadas a oito, ordem/imagens pareadas e payloads de fechamento sem opções de ferramenta. `kit check` e dev set não rodaram: o clone vizinho necessário não está acessível nesta sessão.
 - **Score, custo e latência real**: não medidos; nenhum modelo ou tarefa de dev foi executado.
+
+## 021: logs de auditoria sem conteúdo da tarefa (2026-12-31)
+
+- **Problema**: os logs do harness incluíam valores de argumentos de ferramentas e texto da resposta do revisor; chamadas de escrita podem conter o próprio entregável.
+- **Mudança**: preservar eventos de auditoria com nome da ferramenta e nomes dos campos, mas não seus valores; logs de falha e revisão guardam somente categoria ou contagem. O protocolo também não ecoa frames inválidos nem mensagens de exceção.
+- **Validação**: testes unitários confirmam que um arquivo continua sendo escrito integralmente e que argumentos, revisão, frames malformados e exceções não aparecem nos logs. Nenhum modelo ou tarefa de dev foi executado.
+- **Score, custo e latência**: não medidos.
+
+## 022: recálculo independente dos limites hard no fechamento (2026-12-31)
+
+- **Hipótese**: uma última verificação que reabre os entregáveis e recalcula limites hard a partir dos valores gravados deve evitar violações por arredondamento, unidades ou discrepância entre conta anterior e arquivo final.
+- **Evidência anterior**: em 001, tarefas de projeto perderam o ganho do objetivo por limites hard apesar de 82–96% dos checks passarem. Em 017, uma conferência final elevou `roof-deck` de 0,286 a 0,357 e recuperou 5 de 6 créditos hard do registro numa execução.
+- **Mudança**: o turno de fechamento agora ordena, para trabalho de projeto/cálculo, recalcular cada limite hard com código usando os valores do arquivo final, comparar resultado não arredondado e unidades ao limite governante, e corrigir/reexecutar se falhar. Não adiciona chamada ao modelo.
+- **Validação**: teste end-to-end confirma que a instrução chega ao worker no turno final; os 71 testes passam, assim como compilação Python e `git diff --check`.
+- **Score, custo e latência**: efeito novo não medido; os resultados anteriores são evidência motivadora, não atribuição a esta mudança.

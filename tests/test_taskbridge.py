@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import io
 import json
 import pathlib
 import sys
@@ -159,6 +160,54 @@ class TaskBridge(unittest.TestCase):
             dones = [message for message in sent if message["type"] == "done"]
             self.assertEqual(len(dones), 1)
             self.assertFalse(any(message["type"] == "error" for message in sent))
+
+        asyncio.run(run())
+
+    def test_malformed_frame_content_is_not_logged(self):
+        async def run():
+            secret = "hidden task-derived frame content"
+            session = taskbridge.Session(
+                FakeWS([secret]),
+                {"instruction": "test", "limits": {}, "mcp_servers": []},
+            )
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                await session._read()
+            self.assertNotIn(secret, stderr.getvalue())
+
+        asyncio.run(run())
+
+    def test_uncaught_error_content_is_not_logged_or_sent(self):
+        async def run():
+            class OpenWS(FakeWS):
+                def __aiter__(self):
+                    async def frames():
+                        await asyncio.Future()
+                        yield ""
+                    return frames()
+
+            secret = "hidden task-derived exception content"
+            ws = OpenWS([
+                json.dumps({
+                    "type": "task",
+                    "instruction": "test",
+                    "limits": {},
+                    "mcp_servers": [],
+                }),
+            ])
+
+            async def handler(session):
+                raise RuntimeError(secret)
+
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                await taskbridge._session(ws, handler)
+            self.assertNotIn(secret, stderr.getvalue())
+            self.assertNotIn(secret, "\n".join(ws.sent))
+            self.assertEqual(
+                json.loads(ws.sent[-1]),
+                {"type": "error", "message": "RuntimeError"},
+            )
 
         asyncio.run(run())
 
