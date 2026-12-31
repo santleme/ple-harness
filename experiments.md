@@ -335,3 +335,20 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Desenho**: `roof-deck-design`, Neon `high`, 1 execução, corretor de código. Freio em 8 pontos da cota semanal, 30% da janela de 5 h ou 4 GB livres no C:.
 - **Comparação**: a execução da 015 antes da conferência final deu 0,271 na primeira entrega e 0,286 na última, com US$ 10,14. Uma contra uma, com a ponte diferente: diz onde o código está, não prova ganho.
 - **Leitura fixada antes**: a execução é válida se terminar em `done` e com 0 cortes.
+- **Resultado** (commit `f5695ca`): **0,329**, terminou em `done`, 0 cortes em 28 resultados longos. Execução válida pela leitura fixada acima.
+
+| | 015, antes da conferência final | 023 |
+|---|--:|--:|
+| Nota da primeira entrega | 0,271 | 0,329 |
+| Nota da última entrega | 0,286 | 0,329 |
+| `hard_pass_rate` | 0 | 0 |
+| `objective_raw` | 0,769 | 0,767 |
+| Custo | US$ 10,13 (178 respostas) | US$ 7,41 (133 respostas; 13 sem contagem de tokens, então é um piso) |
+
+- **Tempo e cota**: 37,8 min de trabalho; 7 pontos da cota semanal (38% para 31%).
+- **O que zera `G`**
+  - H19, projeto: o modelo soma 0,9D à resistência e relata a pressão da tabela como demanda (74,2). O corretor desconta 0,9D da demanda (67,9). A verificação física é a mesma; muda o número relatado. É a mesma causa (b) da 017, agora em duas execuções.
+  - S07, projeto: cenário governante errado em uma zona. Causa não investigada.
+  - H08, H11 e H12: cumpridas no projeto, sem crédito no registro.
+- **Depois da primeira entrega** (cerca de 27 min): ao menos US$ 2,1 e 6 linhas a mais no registro, com a mesma nota. Combina com a 016.
+- **O que isto não diz**: uma contra uma, com ponte, texto e código diferentes. A diferença de 0,04 não prova ganho.
