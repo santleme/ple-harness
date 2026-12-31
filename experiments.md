@@ -206,3 +206,79 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Fontes**: o `bash` do Pi grava a saída inteira e informa o caminho. No SWE-agent (arXiv 2405.15793), mostrar o arquivo todo rendeu menos que uma janela de 100 linhas (12,7% contra 18,0%), com GPT-4 Turbo; por isso o limite não subiu.
 - **Testes**: 5 novos, 3 deles falham no código anterior; 17 de 17 passam. `kit check --cancel-test` passou para Neon e Opus 5.5 sem HTTP 400; nele, o modelo simulado perdeu um trecho, seguiu o comando do aviso e o leu.
 - **Score e custo**: não medidos.
+
+## 013: les-mesh no Neon, primeira nota com o modelo de submissão (2026-12-31)
+
+- **Hipótese**: a nota de 0,183 (GPT) se repete no Neon. Leitura fixada antes: até 0,30 repete; 0,43 ou mais está na faixa pública.
+- **Configuração**: commit `e7f236a`, Neon `high` pelo `agy` (que acrescenta instruções próprias), 1 execução, juiz Opus 5.5 com 3 leituras por versão.
+- **Nota**: 0,524 antes do fechamento e **0,622** depois (+0,098), iguais nas 3 leituras. A mediana pública é 0,53.
+- **Custo**: US$ 5,20 a preço de tabela (trabalho 3,80, fechamento 1,40). O fechamento usou 21% dos tokens e 27% do custo. As 130 chamadas são 90 respostas reais do modelo: a ponte divide uma resposta com várias ferramentas em várias, e as 40 extras aparecem sem contagem. Os totais batem com os eventos brutos do `agy`. Cota: 7 pontos da semana, 19 da janela de 5 h.
+- **Tempo**: 22 min de agente, 6,5 milhões de tokens, 2 recomeços por notas. No GPT foram 6 min e 1,1 milhão.
+- **Saídas cortadas (012)**: 9 em 126 chamadas de ferramenta. Nenhuma das 6 cópias salvas do `bash` foi lida: o agente extraiu de novo os documentos de origem. A correção não mostrou uso neste caso.
+- **Não prova**: por que a nota subiu. Mudaram o modelo e o corte, e é uma execução contra uma. O +0,098 é um par; o protocolo de 011 pede 6, no GPT.
+
+## 014: o pedido em andamento sobrevive ao recomeço (2026-12-31, modelo simulado, sem nota)
+
+- **Defeito**: ao recomeçar, a conversa trazia só a tarefa e as notas. O fechamento, o aviso de arquivo faltando e as correções do revisor se perdiam, salvo se o modelo os citasse nas notas. Na 013 ele citou.
+- **Segundo defeito**: se o contexto estourava durante o pedido de notas, o pedido sumia e a resposta seguinte do modelo virava as notas.
+- **Mudança**: `Agent` guarda o último pedido em `request`, e `restart` o repete literalmente. Nenhuma regra nova no prompt, nenhuma chamada extra. O limite de 150 mil não mudou.
+- **Fontes**: arXiv 2608.11242: os compactadores retêm em média 17% das restrições do usuário; guardá-las fora do resumo leva a mais de 90%. arXiv 2611.25673: com retenção de 10%, o acerto cai para 56,7%. São outros agentes e compressões; não preveem ganho aqui.
+- **Testes**: 6 novos, 5 deles falham no código anterior; 23 de 23 passam. `kit check --cancel-test` sem falhas para Neon e Opus 5.5, sem HTTP 400.
+- **Score e custo**: não medidos.
+
+## 015: o registro de requisitos é o que trava a nota de projeto (2026-12-31, corretores locais, sem cota)
+
+- **Pergunta**: por que quase todas as entradas públicas ficam perto de 0,3 nas tarefas de projeto.
+- **Medida**: 8 entradas públicas, 8 tarefas de projeto, corrigidas aqui com os corretores das próprias tarefas. No `seismic`, 6 das 8 cumprem todas as restrições *hard* e mesmo assim levam `G=0`, por linha que falta no registro. Com o registro completo e o mesmo projeto, iriam de 0,27 a 0,32 para 0,80 a 0,83 (calculado). No `roof-deck`, 3 das 8 estão no mesmo caso.
+- **Prova**: no `roof-deck`, acrescentar só as 2 ou 3 linhas que faltavam e corrigir de novo deu 0,357 para **0,846** (`veritas`), 0,329 para **0,831** (`aegis`) e 0,371 para **0,830** (`freehand`).
+- **Como a linha falta**: em 116 faltas *hard* nas duas tarefas, 89 citam o documento e a cláusula certos, mas sem um dos valores que ela declara (no `seismic` a cláusula é casada pelo corretor de forma frouxa, então 89 é teto; no `roof-deck` são 33 de 41). O agente registra o valor que governa e omite o que não governa, ou o resultado da tabela e não o coeficiente.
+- **O que não funciona**: completar os registros por script, com todo número das cláusulas citadas. O recall subiu em parte deles, mas a nota mal mudou ou caiu: um número errado anula a linha inteira, e só as primeiras 150 são lidas.
+- **Mudança**: um item na conferência final (`FINAL`): reabrir cada cláusula aplicada, uma linha por valor declarado, nada que a fonte não diga, e prioridade ao que limita o projeto se houver teto de linhas. Vale para qualquer lista de requisitos com fonte; não cita tarefa, documento nem valor.
+- **Onde não basta**: `wind` (7 entradas), `mv-conveyance` e `roof-deck` (5 de 8) também têm falha de projeto.
+- **Score do harness**: não medido. As provas são teto do que o registro vale, não efeito do texto no Neon. O texto nasceu de falhas em tarefas de dev, então pode render menos nas ocultas. Ele também muda o fechamento medido na 011: pares novos não se somam aos antigos.
+
+## 016: orçamento de tempo próprio (2026-12-31)
+
+- **Problema**: o `roof-deck` no Neon passou de 1 h (execução com a 015). A primeira entrega saiu em 25 min, com 87 chamadas e US$ 4,80. Nos 36 min seguintes, 78 chamadas e US$ 4,09 foram para otimizadores de custo. A versão nova só saiu 40 min depois da primeira e baixou o custo do projeto em 0,3% (objetivo de 0,7663 para 0,7686, no máximo +0,0014 na nota).
+- **Causa**: o prompt dizia 360 minutos e mandava melhorar o objetivo. O modelo gera 132 tokens/s; não era lentidão da ponte nem da máquina.
+- **O que havia a ganhar**: o objetivo da primeira entrega já era 0,7663. O melhor entre as 8 entradas públicas é 0,7666.
+- **Mudança**: `WORK_MINUTES=40` para o trabalho, e é esse número que o modelo vê. A conferência final e cada devolução têm 15 min próprios. Espera por queda do provedor não conta. Nenhum texto novo no prompt.
+- **Testes**: 4 novos, 2 deles falham no código anterior; 27 de 27 passam. Um pegou erro na primeira versão: a espera do provedor consumia o orçamento.
+- **Score e custo**: não medidos. Os 40 min são um palpite com base em duas execuções (22 min no `les-mesh`, 25 min até a entrega aqui). O risco é cortar cedo tarefa mais longa, como `mv-conveyance`.
+
+## 017: a conferência final recupera o registro no Neon (2026-12-31)
+
+- **Desenho**: `roof-deck` no Neon, com o código da 015. Parei a execução na verificação final, por cota, congelei o container e rodei só a conferência a partir do estado e da conversa reais. Um par, corretor de código, sem ruído de juiz.
+- **Resultado**: 0,286 para **0,357**. Das 6 restrições *hard* que perdiam crédito só pelo registro, 5 foram recuperadas. O registro foi de 122 para 144 linhas (o teto é 150), e as linhas erradas de 3 para 5.
+- **Custo**: 5 min, 33 chamadas, US$ 1,11.
+- **O que ainda zera `G`**: (a) uma linha antiga que junta quatro limites ficou como estava, e um número recusado pelo corretor anulou os outros três; (b) uma falha de projeto: a sucção relatada foi a pressão da tabela (74,2 psf), e o corretor quer a demanda da combinação 0,9D + 1,0W (67,9). Sem as duas, a nota seria 0,847 (calculado).
+- **Mudança**: o item agora manda dividir a linha que junta vários valores. Ainda não medido.
+- **Não virou regra**: o caso (b). É leitura de um termo ambíguo em uma tarefa; uma regra só para ele seria ajuste ao dev.
+- **Limites**: uma tarefa, um par, e o texto nasceu desta mesma tarefa. Falta repetir em outra tarefa com registro.
+
+## 018: a ponte local escondia resultados longos (2026-12-31, auditoria sem cota)
+
+- **Achado**: o `agy` corta sozinho todo resultado de ferramenta acima de cerca de 10 mil caracteres e aponta para um arquivo fora do container, que o modelo não alcança. Nas execuções `les-mesh` (013) e `roof-deck` (017), 94 de 330 resultados foram cortados sem o harness saber.
+- **O que isso invalida**: a 013 e a 017 dizem ou sugerem que a cópia salva da 012 não teve uso. O nosso aviso existia em 17 resultados e chegou ao modelo em 0. A 012 continua sem medida no Neon.
+- **O que fica em dúvida**: notas, custo e número de recomeços no Neon. Na submissão o modelo vê até 30 mil caracteres: lê mais por chamada e enche a conversa mais depressa. O par da 017 continua valendo como comparação, porque o corte valia nos dois lados.
+- **Correção**: só nos testes locais, `TOOL_RESULT_CHARS` de 9.500 na cópia de teste, para o nosso aviso chegar. Falta conferir na próxima execução. A submissão não passa pelo `agy` e não muda.
+- **Limite de 150 mil tokens**: simulei limites maiores com as duas execuções. 300 mil custaria de 12% a 15% mais, com menos recomeços. A conta herda o corte da ponte, então não decide nada; o limite fica como está.
+- **Defeito da 016**: o prazo de um comando olhava o tempo da tarefa e podia passar do orçamento em até 10 min. Agora respeita o orçamento. 1 teste novo, que falha no código anterior.
+
+## 019: sete defeitos achados em revisão de código (2026-12-31, modelo simulado, sem nota)
+
+- **Origem**: `/code-review` das mudanças 012 a 018. Nenhum dos sete foi visto em execução real; todos foram reproduzidos em teste.
+- **Orçamento de 40 min (016)**
+  - A resposta em andamento era descartada no fim do orçamento, com horas sobrando. Agora o orçamento só impede chamadas novas; a que já corre tem até 15 min a mais (`GRACE_SEC`), sem invadir a reserva final da tarefa. O resumo final tem o tempo dele mesmo depois desse atraso.
+  - Um comando no fim do orçamento podia receber 1 s. Agora recebe ao menos 120 s. Antes disso continua valendo o limite da 018.
+  - Chamada que falha por queda do provedor devolve ao orçamento também o tempo dela, não só a espera.
+  - Sem limite de tempo na tarefa, uma queda permanente repetia para sempre. Agora desiste depois das 5 esperas, como antes da 016.
+  - O revisor (`VERIFY_ROUNDS=1`, desligado na submissão) e as correções dele têm 15 min cada.
+- **Mensagem final**: um comentário ao lado de uma chamada de ferramenta podia substituir o resumo pronto. Nas etapas seguintes ao trabalho, só uma resposta completa o substitui.
+- **Resultados longos (012)**
+  - Em texto de uma linha só, o comando sugerido devolvia o mesmo corte. Agora, com linhas longas, o aviso usa bytes: `tail -c +N arquivo | head -c M`.
+  - Meio emoji na saída trocava o resultado inteiro por um erro. Agora só o caractere inválido é trocado, antes de salvar e de enviar ao modelo.
+- **Testes**: 11 novos, 10 deles falham no código anterior; 39 de 39 passam.
+- **Custo possível**: até 15 min a mais por etapa quando uma resposta está em andamento. Os 15 min são palpite, não medida.
+- **Limite conhecido**: um provedor mudo perto do fim do orçamento é cortado pela tolerância e tratado como fim do tempo, não como queda.
+- **Score e custo**: não medidos.

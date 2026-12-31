@@ -28,6 +28,10 @@ VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "0"))
 # Each off unless its variable is 1 (see experiments.md)
 FINAL_CHECK = os.environ.get("FINAL_CHECK") == "1"
 VISION = os.environ.get("VISION") == "1"
+WORK_SEC = 60 * int(os.environ.get("WORK_MINUTES", "40"))  # for the work itself
+REVISE_SEC = 900  # for a review, and for each time finished work is handed back
+GRACE_SEC = 900  # a reply already being written may run this far past its step
+COMMAND_SEC = 120  # a command gets at least this, even at the end of its step
 DELIVERY_ROUNDS = 2  # times a missing deliverable is handed back
 DELIVERY_SEC = 600  # kept for that, on tasks long enough to be reviewed
 RESCUES = 2  # conversations restarted after a request the provider refuses
@@ -66,7 +70,7 @@ task asks for. Write it early, then improve it.
 - Produce office and binary formats with code, so they are real files.
 - Before you finish, open every deliverable again and check that it is complete \
 and agrees with your calculations.
-- You have about {minutes} minutes in total; the time left follows your tool results.
+- You have about {minutes} minutes; the time left follows your tool results.
 
 When the work is done, answer without calling a tool: a short summary of what \
 you delivered (the path of each file) and the key results. That answer is \
@@ -146,6 +150,11 @@ in its place.
 what they do not settle is referred, with what is needed to close it.
 - If you corrected an input, every later step of the procedure was applied again \
 with the corrected value.
+- If a deliverable lists requirements with their sources, open every clause and \
+table you applied again and compare. Each value it states has its own row, also \
+the ones that do not govern and the coefficients behind a result you took from a \
+table; split a row that holds several. No row gives a value its source does not state, or cites a superseded \
+document. If the task limits the rows, those that bind the design come first.
 
 Add nothing the files do not support, and leave alone what is already right. \
 Then answer again with the complete final summary; it replaces the earlier one \
@@ -290,7 +299,7 @@ class Toolbox:
                 f"it.\n{catalog}"
             )
 
-    async def run(self, call: Call, allowed: set[str], floor: float) -> str:
+    async def run(self, call: Call, allowed: set[str], left: float) -> str:
         """Runs one call and returns its result, or `error: ...` as text."""
         name, args = call.name, call.arguments
         if args is None:
@@ -312,7 +321,7 @@ class Toolbox:
                     self.mcp_text(await client.call_tool(t["name"], args))
                 )
             if name == "bash":
-                return await self.fit(await self.bash(floor, **args))
+                return await self.fit(await self.bash(left, **args))
             text = await getattr(self, name)(**args)
             return await self.fit(text, args["path"] if name == "read_file" else "")
         except (KeyError, TypeError) as exc:
@@ -325,13 +334,27 @@ class Toolbox:
 
         `source` is the file the text came from; other results are saved to one.
         """
+        # half a surrogate pair can be neither saved nor sent to the model
+        text = text.encode("utf-8", "replace").decode()
         if len(text) <= TOOL_RESULT_CHARS:
             return text
         head = TOOL_RESULT_CHARS * 2 // 3
         tail = len(text) - (TOOL_RESULT_CHARS - head)
+        # whole lines around the cut, unless they are so long that they would
+        # bring back much of what is shown here and be cut in the same place
+        end = text.find("\n", tail)
+        around = (len(text) if end < 0 else end) - (text.rfind("\n", 0, head) + 1)
+        by_line = around - (tail - head) <= TOOL_RESULT_CHARS // 10
+        if not by_line:
+            source = ""  # bytes are counted in a copy: decoding may have changed them
         file = self.path(source or f"/tmp/.ple-output-{time.monotonic_ns()}.txt")
-        first, last = (text.count("\n", 0, at) + 1 for at in (head, tail))
-        where = f"to read them: sed -n '{first},{last}p' {shlex.quote(file)}"
+        name = shlex.quote(file)
+        if by_line:
+            first, last = (text.count("\n", 0, at) + 1 for at in (head, tail))
+            where = f"to read them: sed -n '{first},{last}p' {name}"
+        else:
+            start, size = len(text[:head].encode()), len(text[head:tail].encode())
+            where = f"to read them: tail -c +{start + 1} {name} | head -c {size}"
         if not source:
             try:
                 await self.session.write_file(file, text)
@@ -378,11 +401,9 @@ class Toolbox:
     def path(self, path: str) -> str:
         return posixpath.join(self.session.workdir, path)
 
-    async def bash(self, floor: float, command: str, timeout_sec: int = 120) -> str:
+    async def bash(self, left: float, command: str, timeout_sec: int = 120) -> str:
         cap = int(self.session.limits.get("exec_timeout_sec") or 600)
-        left = self.session.time_left()
-        if left is not None:
-            cap = min(cap, max(1, int(left - floor)))
+        cap = int(max(1, min(cap, left)))
         timeout = taskbridge.positive_int(timeout_sec, 120, cap)
         result = await self.session.exec(command, timeout)
         note = f" (stopped after {timeout} s)" if result.get("timed_out") else ""
@@ -497,16 +518,48 @@ class Agent:
         self.public = public  # its text is the task's final message
         self.closing = CLOSE_WORK if public else CLOSE_REVIEW
         self.rescues = 0
+        self.deadline = float("inf")  # of the current step, within the task's own
+        self.follow_up = False  # an earlier step's answer stands until replaced
+        self.request = ""  # what it was asked after the task, kept across restarts
         self.chat = llm.conversation(system, tools)
         self.chat.user(task)
 
+    def ask(self, text: str) -> None:
+        self.request = text
+        self.chat.user(text)
+
+    def allow(self, seconds: float) -> None:
+        self.deadline = time.monotonic() + seconds
+
     def left(self) -> float:
         left = self.session.time_left()
-        return float("inf") if left is None else left
+        step = self.deadline - time.monotonic()
+        return step if left is None else min(left, step)
 
-    def say(self, text: str) -> str:
+    def cut(self, floor: float) -> float:
+        """Seconds until a running model call is stopped.
+
+        The step's own end only keeps new calls from starting; one that is
+        running gets GRACE_SEC more, but never the task's last `floor` seconds.
+        """
+        step = self.deadline - time.monotonic() + GRACE_SEC
+        left = self.session.time_left()
+        return (step if left is None else min(left, step)) - floor
+
+    def command_time(self, floor: float) -> float:
+        """Seconds a command may take: the step's, or COMMAND_SEC at its end."""
+        step = max(self.left() - floor, COMMAND_SEC)
+        left = self.session.time_left()
+        return step if left is None else min(step, left - floor)
+
+    def say(self, text: str, final: bool) -> str:
+        """Keeps `text` as the task's final message.
+
+        One that is not `final` (a remark next to a tool call, a reply cut
+        short) is better than nothing, but never replaces an earlier answer.
+        """
         text = text.strip()
-        if text and self.public:
+        if text and self.public and (final or not self.follow_up):
             self.session.final_message = text
         return text
 
@@ -518,18 +571,19 @@ class Agent:
                 reply = await self.complete(floor)
             except OutOfTime as exc:
                 return await self.finish(str(exc), floor)
-            text = self.say(head + reply.text)
+            done = reply.stop == "end" and not reply.calls and bool(reply.text.strip())
+            text = self.say(head + reply.text, done)
             if reply.calls:
                 nudges, head = 0, ""
                 await self.act(reply, floor)
                 if reply.input_tokens + reply.output_tokens > COMPACT_AT_TOKENS:
                     await self.compact(floor)
                 continue
-            if reply.stop == "end" and reply.text.strip():
+            if done:
                 return text
             nudges += 1
             if nudges > 3:
-                return text
+                return "" if self.follow_up else text
             if reply.stop == "length":
                 head = head + reply.text
                 self.chat.user(
@@ -550,24 +604,35 @@ class Agent:
             started = time.monotonic()
             before = len(self.box.images)
             try:
-                results.append((call, await self.box.run(call, self.names, floor)))
+                text = await self.box.run(call, self.names, self.command_time(floor))
+                results.append((call, text))
             finally:
                 self.meter.tool(time.monotonic() - started)
             call.images = self.box.images[before:]
         if self.left() != float("inf"):
             call, text = results[-1]
-            minutes = max(0, int(self.left() // 60))
-            results[-1] = (call, f"{text}\n[{minutes} minutes left in total]")
+            minutes = max(0, int((self.left() - floor) // 60))
+            results[-1] = (call, f"{text}\n[{minutes} minutes left for this]")
         self.chat.results(results)
 
     async def finish(self, why: str, floor: float) -> str:
-        """Asks for the answer without tools, in what `floor` had reserved."""
-        self.chat.user(f"{why} Stop working now. {self.closing}")
+        """Asks for the answer without tools, in what `floor` had reserved.
+
+        Returns "" if a follow-up step gets none, so the earlier answer stands.
+        """
+        self.ask(f"{why} Stop working now. {self.closing}")
+        self.allow(floor)  # the last reply may have used it up
         try:
             reply = await self.complete(max(5.0, floor / 3), "closing")
-            return self.say(reply.text) or self.session.final_message
+            done = reply.stop == "end"
+            text = self.say(reply.text, done)
+            if self.follow_up:
+                return text if done else ""
+            return text or (self.session.final_message if self.public else "")
         except (OutOfTime, ModelError) as exc:
             await self.session.log(f"no final summary: {exc}")
+            if self.follow_up:
+                return ""
             text = self.chat.partial.strip()
             return text or (self.session.final_message if self.public else "")
 
@@ -586,19 +651,23 @@ class Agent:
         `kind` is `turn`, or `notes` or `closing`, which may not use tools.
         """
         waits = iter(RETRY_WAITS)
-        if self.left() != float("inf"):
+        if self.session.time_left() is not None:  # the task's own end stops them
             waits = itertools.chain(RETRY_WAITS, itertools.repeat(RETRY_WAITS[-1]))
         while True:
-            left = self.left() - floor
-            if left <= 0:
+            if self.left() - floor <= 0:
                 raise OutOfTime("Time is almost up.")
+            limit, started = self.cut(floor), time.monotonic()
             try:
-                reply = await self.attempt(kind, None if left == float("inf") else left)
+                reply = await self.attempt(kind, None if limit == float("inf") else limit)
             except asyncio.TimeoutError:
                 raise OutOfTime("Time is almost up.") from None
             except ModelError as exc:
                 await self.session.log(f"model call failed ({exc.kind}): {str(exc)[:500]}")
-                if exc.kind == "context" and len(self.chat.messages) > 1:
+                if (
+                    exc.kind == "context"
+                    and kind != "notes"  # `compact` restarts without them
+                    and len(self.chat.messages) > 1
+                ):
                     self.restart(NO_NOTES)
                     continue
                 if exc.kind == "request" and self.chat.adapt(str(exc)):
@@ -615,6 +684,8 @@ class Agent:
                 wait = next(waits, None) if exc.kind == "retry" else None
                 if wait is None:
                     raise
+                # an outage is not work: neither the failed call nor the wait
+                self.deadline += time.monotonic() - started + wait
                 if self.left() - floor <= wait:
                     raise OutOfTime("Time is almost up.") from exc
                 self.meter.waited(wait)
@@ -637,7 +708,7 @@ class Agent:
         except OutOfTime:
             return  # the loop wraps up next; the conversation is still whole
         except ModelError as exc:
-            if exc.kind != "request":
+            if exc.kind not in ("request", "context"):
                 raise
             self.restart(NO_NOTES)
             return
@@ -646,20 +717,26 @@ class Agent:
             await self.session.log("context: replaced the conversation with notes")
 
     def restart(self, notes: str) -> None:
+        request = f"\n\n---\nWhat you were asked last:\n{self.request}"
         self.chat.restart(
             f"{self.task}\n\n---\nYou have already worked on this task; the earlier "
             f"conversation was cleared to save context. Your notes:\n{notes}"
+            f"{request if self.request else ''}"
         )
 
 
 async def ask_again(worker: Agent, message: str, floor: float) -> str:
     """Hands the finished work back to the worker once; returns its new answer."""
-    worker.chat.user(message)
+    worker.follow_up = True
+    worker.ask(message)
+    worker.allow(REVISE_SEC + floor)
     try:
         return await worker.run(floor)
     except ModelError as exc:
         await worker.session.log(f"follow-up stopped: {exc}")
         return ""
+    finally:
+        worker.allow(float("inf"))
 
 
 async def settle_delivery(worker: Agent, floor: float) -> str:
@@ -697,6 +774,8 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
     rounds = VERIFY_ROUNDS if total is None or total >= MIN_CHECK_SEC else 0
     kept = CHECK_SHARE * (total or 0) if rounds else 0.0
     settle = DELIVERY_SEC if total is not None and total >= MIN_CHECK_SEC else 0
+    floor = wrap_up + kept + settle
+    work = WORK_SEC if total is None else min(WORK_SEC, total - floor)
     try:
         await box.mark_start()
     except taskbridge.TaskError as exc:
@@ -708,7 +787,7 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
         WORKER.format(
             workdir=session.workdir,
             mcp=box.mcp_prompt,
-            minutes="unlimited" if total is None else int(total // 60),
+            minutes=int(work // 60),
         ),
         READ_TOOLS
         + [VISION_TOOL] * VISION
@@ -719,19 +798,21 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
         meter=meter,
     )
     meter.phase("worker/work")
-    answer = await worker.run(wrap_up + kept + settle)
-    if FINAL_CHECK and worker.left() - wrap_up - kept - settle >= 120:
+    worker.allow(work + floor)
+    answer = await worker.run(floor)
+    worker.allow(float("inf"))
+    if FINAL_CHECK and worker.left() - floor >= 120:
         meter.phase("worker/final-check")
         again = FINAL.format(task=session.instruction)
-        answer = await ask_again(worker, again, wrap_up + kept + settle) or answer
+        answer = await ask_again(worker, again, floor) or answer
     meter.phase("worker/delivery")
     answer = await settle_delivery(worker, wrap_up + kept) or answer
     for _ in range(rounds):
-        # half of what is left past the wrap-up is for the fixes
+        # up to half of what is left past the wrap-up is for the fixes
         spare = worker.left() - wrap_up
         if spare < 120:
             break
-        floor = 0.0 if spare == float("inf") else wrap_up + spare / 2
+        floor = wrap_up + min(REVISE_SEC, spare / 2)
         checker = Agent(
             session,
             box,
@@ -742,6 +823,7 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
             meter=meter,
         )
         meter.phase("checker/review")
+        checker.allow(REVISE_SEC + floor)
         try:
             gaps = await checker.run(floor)
         except ModelError as exc:
@@ -751,10 +833,8 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
         if not gaps or re.fullmatch(r"\W*PASS\W*", gaps):
             break
         meter.phase("worker/fix")
-        worker.chat.user(FIX.format(gaps=gaps))
-        try:
-            answer = await worker.run(wrap_up) or answer
-        except ModelError as exc:
-            await session.log(f"fixes stopped: {exc}")
+        fixed = await ask_again(worker, FIX.format(gaps=gaps), wrap_up)
+        if not fixed:
             break
+        answer = fixed
     return answer or session.final_message

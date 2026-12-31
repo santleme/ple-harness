@@ -47,7 +47,8 @@ class Session:
 
     async def write_file(self, path, data, append=False):
         try:
-            return pathlib.Path(path).write_text(data)
+            data = data.encode() if isinstance(data, str) else data
+            return pathlib.Path(path).write_bytes(data)
         except OSError as exc:
             raise taskbridge.TaskError(str(exc)) from exc
 
@@ -73,6 +74,9 @@ def run(instruction, script, before="", seconds=3600):
         async def call(self, allow_tools=True):
             prompts.append(self.messages[-1]["content"])
             step = next(steps)
+            if isinstance(step, tuple):  # (seconds it takes, step)
+                await asyncio.sleep(step[0])
+                step = step[1]
             if isinstance(step, Exception):
                 raise step
             self.messages.append({"role": "assistant", "content": step.text})
@@ -82,7 +86,9 @@ def run(instruction, script, before="", seconds=3600):
     subprocess.run(["bash", "-c", before], cwd=folder, check=True)
     original, llm.conversation = llm.conversation, Model
     try:
-        session = Session(instruction, folder, seconds)
+        session = Session(instruction, folder, seconds or 0)
+        if seconds is None:
+            session.time_left = lambda: None
         answer = asyncio.run(harness.solve(session, telemetry.Telemetry()))
     except llm.ModelError as exc:
         answer = exc
@@ -216,6 +222,179 @@ class FinalCheck(unittest.TestCase):
         self.assertEqual((answer, len(prompts)), ("First.", 2))
 
 
+class Budget(unittest.TestCase):
+    """Work ends on its own budget, and the final check has time of its own."""
+
+    def setUp(self):
+        for name, value in (("FINAL_CHECK", True), ("WORK_SEC", 1)):
+            self.addCleanup(setattr, harness, name, getattr(harness, name))
+            setattr(harness, name, value)
+
+    def test_endless_improving_is_stopped_and_still_checked(self):
+        better = bash("echo 1 > a.csv; sleep 0.6")
+        answer, prompts, _ = run(
+            "Write a.csv.",
+            [better, better, say("Summary."), bash("echo 2 > a.csv"), say("Checked.")],
+            seconds=21600,
+        )
+        self.assertIn("Stop working now", prompts[2])
+        self.assertIn("Before this is final", prompts[3])
+        self.assertEqual(answer, "Checked.")
+
+    def test_the_model_is_told_the_budget_and_not_the_task_limit(self):
+        harness.WORK_SEC = 40 * 60
+        _, prompts, _ = run(
+            "Write a.csv.",
+            [bash("echo 1 > a.csv"), say("Summary."), say("Checked.")],
+            seconds=21600,
+        )
+        self.assertRegex(prompts[1], r"\[(39|40) minutes")
+
+    def test_a_missing_file_is_asked_for_after_the_budget(self):
+        _, prompts, folder = run(
+            "Write a.csv.",
+            [
+                bash("sleep 1.1"),
+                say("Summary."),
+                say("Checked."),
+                bash("echo 1 > a.csv"),
+                say("Delivered."),
+            ],
+            seconds=21600,
+        )
+        self.assertIn("a.csv", prompts[3])
+        self.assertTrue(os.path.exists(f"{folder}/a.csv"))
+
+    def command_timeout(self, work_sec):
+        """What a command that asks for 600 s is given."""
+        harness.WORK_SEC = work_sec
+        given, original = [], Session.exec
+
+        async def exec(session, command, timeout_sec=120):
+            given.append((command, timeout_sec))
+            return await original(session, command, timeout_sec)
+
+        self.addCleanup(setattr, Session, "exec", original)
+        Session.exec = exec
+        slow = llm.Call("1", "bash", {"command": "echo 1 > a.csv", "timeout_sec": 600})
+        run(
+            "Write a.csv.",
+            [llm.Reply(calls=[slow], stop="tools"), say("Summary."), say("Checked.")],
+            seconds=21600,
+        )
+        return dict(given)["echo 1 > a.csv"]
+
+    def test_a_command_may_not_outlast_the_budget(self):
+        self.assertIn(self.command_timeout(300), range(290, 301))
+
+    def test_a_command_at_the_end_still_gets_a_usable_time(self):
+        self.assertEqual(self.command_timeout(1), harness.COMMAND_SEC)
+
+    def test_a_reply_being_written_at_the_end_is_kept(self):
+        late = (1.3, bash("echo 1 > a.csv"))
+        _, prompts, folder = run(
+            "Write a.csv.", [late, say("Summary."), say("Checked.")], seconds=21600
+        )
+        self.assertTrue(os.path.exists(f"{folder}/a.csv"))
+        self.assertIn("Stop working now", prompts[1])
+
+    def test_the_summary_has_its_time_even_after_a_long_overrun(self):
+        self.shorten(FINAL_CHECK=False, WRAP_UP_SEC=5.5)
+        late = (6.7, bash("echo 1 > a.csv"))
+        answer, _, _ = run("Write a.csv.", [late, say("Summary.")], seconds=None)
+        self.assertEqual(answer, "Summary.")
+
+    def test_the_grace_ends(self):
+        self.shorten(GRACE_SEC=0.3, FINAL_CHECK=False)
+        started = time.monotonic()
+        answer, _, _ = run(
+            "Write a.csv.",
+            [bash("echo 1 > a.csv"), (30, say("Late.")), say("Summary.")],
+            seconds=21600,
+        )
+        self.assertEqual(answer, "Summary.")
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_the_grace_never_touches_the_time_kept_at_the_end_of_the_task(self):
+        self.shorten(FINAL_CHECK=False, WORK_SEC=2400)
+        started = time.monotonic()
+        _, prompts, _ = run("Write a.csv.", [(30, say("Late."))], seconds=4)
+        self.assertEqual(len(prompts), 1)
+        self.assertLess(time.monotonic() - started, 4)
+
+    def shorten(self, **values):
+        for name, value in values.items():
+            self.addCleanup(setattr, harness, name, getattr(harness, name))
+            setattr(harness, name, value)
+
+    def test_a_call_that_fails_slowly_is_not_work(self):
+        self.shorten(RETRY_WAITS=(0.01,))
+        _, prompts, _ = run(
+            "Write a.csv.",
+            [
+                (1.3, llm.ModelError("retry", "timed out")),
+                bash("echo 1 > a.csv"),
+                say("Summary."),
+                say("Checked."),
+            ],
+            seconds=21600,
+        )
+        self.assertNotIn("Stop working now", "".join(prompts))
+
+    def test_an_outage_ends_a_task_without_a_time_limit(self):
+        self.shorten(RETRY_WAITS=(0.01, 0.01))
+        busy = [llm.ModelError("retry", "busy")] * 50
+        answer, prompts, _ = run("Write a.csv.", busy, seconds=None)
+        self.assertIsInstance(answer, llm.ModelError)
+        self.assertEqual(len(prompts), 3)
+
+    def test_a_remark_does_not_replace_the_summary(self):
+        self.shorten(WORK_SEC=2400, REVISE_SEC=0.5)
+        remark = bash("sleep 0.6")
+        remark.text = "Let me check row 12."
+        for closing in (llm.ModelError("fatal", "gone"), say("")):
+            answer, prompts, _ = run(
+                "Write a.csv.",
+                [bash("echo 1 > a.csv"), say("Full summary."), remark, closing],
+                seconds=21600,
+            )
+            self.assertEqual((answer, len(prompts)), ("Full summary.", 4))
+
+    def test_the_review_and_its_fixes_have_a_budget(self):
+        self.shorten(FINAL_CHECK=False, WORK_SEC=2400, VERIFY_ROUNDS=1)
+        for seconds in (21600, None):
+            answer, prompts, _ = run(
+                "Write a.csv.",
+                [
+                    bash("echo 1 > a.csv"),
+                    say("First."),
+                    bash("cat a.csv"),
+                    say("1. a.csv is wrong."),
+                    bash("echo 2 > a.csv"),
+                    say("Fixed."),
+                ],
+                seconds=seconds,
+            )
+            self.assertEqual(answer, "Fixed.")
+            self.assertRegex(prompts[3], r"\[1[45] minutes")
+            self.assertRegex(prompts[5], r"\[1[45] minutes")
+
+    def test_waiting_for_the_provider_is_not_work(self):
+        self.addCleanup(setattr, harness, "RETRY_WAITS", harness.RETRY_WAITS)
+        harness.RETRY_WAITS = (1.2,)
+        _, prompts, _ = run(
+            "Write a.csv.",
+            [
+                llm.ModelError("retry", "busy"),
+                bash("echo 1 > a.csv"),
+                say("Summary."),
+                say("Checked."),
+            ],
+            seconds=21600,
+        )
+        self.assertNotIn("Stop working now", "".join(prompts))
+
+
 class LongResults(unittest.TestCase):
     """A result too long to show can still be read in full."""
 
@@ -259,6 +438,40 @@ class LongResults(unittest.TestCase):
         self.assertEqual(answer, "Delivered.")
         self.assertIn("characters cut", prompts[1])
 
+    def test_one_long_line_is_read_by_bytes(self):
+        # accents, so that bytes and characters are not the same count
+        make = "python3 -c \"print('é' * 25000 + 'MID' 'DLE' + 'é' * 25000)\""
+        read = llm.Call("1", "read_file", {"path": "line.txt"})
+        for step in (bash(make), llm.Reply(calls=[read], stop="tools")):
+            _, prompts, folder = run(
+                "Write a.csv.",
+                [step, bash("echo 1 > a.csv"), say("Delivered.")],
+                before=f"{make} > line.txt",
+            )
+            self.assertNotIn("MIDDLE", prompts[1])
+            hint = re.search(r"tail -c \+\d+ \S+ \| head -c \d+", prompts[1])
+            self.assertIsNotNone(hint)
+            done = subprocess.run(["bash", "-c", hint[0]], cwd=folder, capture_output=True)
+            text = done.stdout.decode()  # strict: no character is split
+            self.assertIn("MIDDLE", text)
+            cut = int(re.search(r"(\d+) characters cut", prompts[1])[1])
+            self.assertEqual(len(text), cut)
+
+    def test_half_an_emoji_does_not_lose_the_result(self):
+        original = Session.exec
+
+        async def broken(session, command, timeout_sec=120):
+            result = await original(session, command, timeout_sec)
+            if "echo row-$i" in command:
+                result["output"] += "\ud83d"
+            return result
+
+        self.addCleanup(setattr, Session, "exec", original)
+        Session.exec = broken
+        _, prompts, _ = self.replay(bash(self.ROWS))
+        self.assertIn("row-9000", prompts[1])
+        self.assertIn("sed -n", prompts[1])
+
     def test_what_the_evaluator_dropped_is_said(self):
         async def cut(session, command, timeout_sec=120):
             result = await original(session, command, timeout_sec)
@@ -269,6 +482,77 @@ class LongResults(unittest.TestCase):
         Session.exec = cut
         _, prompts, _ = self.replay(bash("echo big"))
         self.assertIn("incomplete", prompts[1])
+
+
+class Restart(unittest.TestCase):
+    """What the agent was asked to do outlives the conversation it was asked in."""
+
+    FULL = harness.COMPACT_AT_TOKENS + 1
+
+    def setUp(self):
+        self.addCleanup(setattr, harness, "FINAL_CHECK", harness.FINAL_CHECK)
+        harness.FINAL_CHECK = True
+
+    def full(self, command):
+        reply = bash(command)
+        reply.input_tokens = self.FULL
+        return reply
+
+    def test_the_final_check_survives_notes_that_leave_it_out(self):
+        answer, prompts, _ = run(
+            "Write a.csv.",
+            [
+                bash("echo 1 > a.csv"),
+                say("First."),
+                self.full("cat a.csv"),
+                say("a.csv is written."),
+                say("Second."),
+            ],
+        )
+        self.assertEqual(answer, "Second.")
+        self.assertIn(harness.FINAL.format(task="Write a.csv."), prompts[4])
+        self.assertIn("a.csv is written.", prompts[4])
+
+    def test_the_final_check_survives_an_overflow(self):
+        overflow = llm.ModelError("context", "too long")
+        script = [bash("echo 1 > a.csv"), say("First."), overflow, say("Second.")]
+        _, prompts, _ = run("Write a.csv.", script)
+        self.assertIn(harness.FINAL.format(task="Write a.csv."), prompts[3])
+
+    def test_a_missing_file_is_still_asked_for_after_a_refusal(self):
+        harness.FINAL_CHECK = False
+        refused = llm.ModelError("request", "no")
+        script = [bash("ls"), say("Done."), refused, bash("echo 1 > a.csv"), say("Ok.")]
+        _, prompts, _ = run("Write a.csv.", script)
+        self.assertIn("not on disk: a.csv", prompts[3])
+
+    def test_only_the_latest_request_is_repeated(self):
+        script = [
+            bash("ls"),
+            say("First."),
+            say("Second."),
+            self.full("echo 1 > a.csv"),
+            say("Notes."),
+            say("Third."),
+        ]
+        _, prompts, _ = run("Write a.csv.", script)
+        self.assertIn("not on disk: a.csv", prompts[5])
+        self.assertNotIn("Before this is final", prompts[5])
+
+    def test_the_first_stretch_of_work_has_nothing_to_repeat(self):
+        harness.FINAL_CHECK = False
+        script = [self.full("echo 1 > a.csv"), say("Notes."), say("Delivered.")]
+        _, prompts, _ = run("Write a.csv.", script)
+        self.assertTrue(prompts[2].startswith("Write a.csv."))
+        self.assertTrue(prompts[2].endswith("Notes."))
+
+    def test_an_overflow_while_writing_notes_does_not_swallow_the_next_reply(self):
+        harness.FINAL_CHECK = False
+        overflow = llm.ModelError("context", "too long")
+        script = [self.full("ls"), overflow, bash("echo 1 > a.csv"), say("Delivered.")]
+        answer, _, folder = run("Write a.csv.", script)
+        self.assertEqual(answer, "Delivered.")
+        self.assertTrue(os.path.exists(f"{folder}/a.csv"))
 
 
 if __name__ == "__main__":

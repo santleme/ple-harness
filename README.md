@@ -23,6 +23,7 @@ own notes, so thought signatures and the prompt cache stay valid.
 | Variable | Default |
 |---|---|
 | `REASONING_EFFORT` | `max` for Claude, `high` for others |
+| `WORK_MINUTES` | `40`; time for the work itself. A reply already being written may run 15 minutes past it. The final check has 15 minutes of its own |
 | `VERIFY_ROUNDS` | `0`; `1` adds a review by a fresh agent |
 | `COMPACT_AT_TOKENS` | `150000` |
 | `MAX_OUTPUT_TOKENS` | `64000` |
