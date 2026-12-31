@@ -4,20 +4,45 @@ python -m unittest discover tests   (needs requirements.txt; Linux)
 """
 
 import asyncio
+import io
 import os
 import pathlib
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
+import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+anthropic_stub = types.ModuleType("anthropic")
+class _AnthropicError(Exception):
+    pass
+anthropic_stub.APIStatusError = _AnthropicError
+anthropic_stub.APIError = _AnthropicError
+anthropic_stub.AsyncAnthropic = object
+sys.modules.setdefault("anthropic", anthropic_stub)
+
+openai_stub = types.ModuleType("openai")
+class _OpenAIError(Exception):
+    pass
+class _AsyncOpenAI:
+    def __init__(self, *args, **kwargs):
+        pass
+openai_stub.APIStatusError = _OpenAIError
+openai_stub.APIError = _OpenAIError
+openai_stub.AsyncOpenAI = _AsyncOpenAI
+sys.modules.setdefault("openai", openai_stub)
+
 import harness  # noqa: E402
 import llm  # noqa: E402
 import taskbridge  # noqa: E402
 import telemetry  # noqa: E402
+import verify_delivery  # noqa: E402
 
 
 class Session:
@@ -99,6 +124,123 @@ def run(instruction, script, before="", seconds=3600):
 
 def say(text):
     return llm.Reply(text=text)
+
+
+class DeliveryInspection(unittest.TestCase):
+    def zip_bytes(self, files):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            for name, content in files:
+                archive.writestr(name, content)
+        return data.getvalue()
+
+    def test_named_files_extracts_basenames_and_ignores_templates(self):
+        self.assertEqual(
+            verify_delivery.named_files(
+                "Create designs/model.3MF, ./exports/data.ipynb, "
+                "parts/model.obj, parts/model.stl, scene.glb, scene.gltf, sheet.ods, "
+                "firmware.ino, and a/package.sh; also *.dxf and <P>.dxf."
+            ),
+            {
+                "model.3MF",
+                "data.ipynb",
+                "model.obj",
+                "model.stl",
+                "scene.glb",
+                "scene.gltf",
+                "sheet.ods",
+                "firmware.ino",
+                "package.sh",
+            },
+        )
+
+    def test_inspect_validates_json_csv_pdf_and_zip(self):
+        self.assertEqual(verify_delivery.inspect("data.json", b'{"ok": true}'), [])
+        self.assertEqual(verify_delivery.inspect("data.csv", b"a,b\n1,2\n"), [])
+        self.assertEqual(verify_delivery.inspect("report.pdf", b"%PDF-1.7\n"), [])
+        self.assertEqual(
+            verify_delivery.inspect(
+                "bundle.zip", self.zip_bytes([("report.pdf", b"not a pdf")])
+            ),
+            ["bundle.zip/report.pdf is not a PDF"],
+        )
+
+    def test_inspect_reports_empty_and_corrupt_deliverables(self):
+        self.assertEqual(verify_delivery.inspect("empty.json", b""), ["empty.json is empty"])
+        self.assertTrue(
+            any("does not open" in p for p in verify_delivery.inspect("bad.json", b"{"))
+        )
+        self.assertEqual(
+            verify_delivery.inspect("bad.pdf", b"not pdf"),
+            ["bad.pdf is not a PDF"],
+        )
+        self.assertTrue(
+            any("does not open" in p for p in verify_delivery.inspect("bad.zip", b"broken"))
+        )
+
+    def test_inspect_reports_empty_and_corrupt_zip_archives(self):
+        empty = io.BytesIO()
+        with zipfile.ZipFile(empty, "w"):
+            pass
+        self.assertEqual(
+            verify_delivery.inspect("empty.zip", empty.getvalue()),
+            ["empty.zip holds no files"],
+        )
+
+        damaged = bytearray(self.zip_bytes([("a.txt", b"contents")]))
+        damaged[0] ^= 0xFF
+        self.assertTrue(
+            any(
+                "damaged" in p
+                for p in verify_delivery.inspect("damaged.zip", bytes(damaged))
+            )
+        )
+
+    def test_zip_members_and_inspection_reject_traversal_and_symlinks(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("../outside.csv", "x\n1\n")
+            link = zipfile.ZipInfo("linked.csv")
+            link.create_system = 3
+            link.external_attr = (stat.S_IFLNK | 0o777) << 16
+            archive.writestr(link, "../outside.csv")
+            archive.writestr("safe.csv", "x\n1\n")
+
+        self.assertEqual(verify_delivery.members(data.getvalue()), {"safe.csv"})
+        problems = verify_delivery.inspect("unsafe.zip", data.getvalue())
+        self.assertTrue(any("unsafe archive member" in p for p in problems))
+        self.assertFalse(any("outside.csv is empty" in p for p in problems))
+
+    def test_zip_bomb_limits_prevent_unbounded_inspection(self):
+        data = self.zip_bytes([("large.txt", "x" * 100)])
+        original = verify_delivery.MAX_UNPACKED_BYTES
+        verify_delivery.MAX_UNPACKED_BYTES = 10
+        self.addCleanup(setattr, verify_delivery, "MAX_UNPACKED_BYTES", original)
+        self.assertEqual(
+            verify_delivery.inspect("large.zip", data),
+            ["large.zip is too large to inspect safely"],
+        )
+
+    def test_delivery_check_reports_files_that_exceed_the_read_limit(self):
+        class LargeFileSession:
+            instruction = "Write report.zip."
+            workdir = "/app"
+
+            async def exec(self, command, timeout_sec=120):
+                return {
+                    "output": "/app/report.zip\n=== named ===\n/app/report.zip\n",
+                    "timed_out": False,
+                }
+
+            async def read_file(self, path):
+                raise taskbridge.TaskError(
+                    f"{path} is 12000000 bytes, over the 10 MB a read returns"
+                )
+
+        problems = asyncio.run(
+            harness.Toolbox(LargeFileSession(), telemetry.Telemetry()).delivery_problems()
+        )
+        self.assertTrue(any("over the 10 MB" in problem for problem in problems))
 
 
 class Delivery(unittest.TestCase):
@@ -249,6 +391,62 @@ class Budget(unittest.TestCase):
             seconds=21600,
         )
         self.assertRegex(prompts[1], r"\[(39|40) minutes")
+
+    def test_a_very_short_task_still_gets_work_and_wrap_up_time(self):
+        self.shorten(FINAL_CHECK=False, VERIFY_ROUNDS=1)
+        wrap_up, kept, settle, floor, work, rounds = harness.time_budget(4)
+        self.assertEqual((wrap_up, kept, settle, rounds), (1, 0, 0, 0))
+        self.assertGreater(work, 0)
+        self.assertLessEqual(floor + work, 4)
+
+        answer, prompts, _ = run(
+            "Write a.csv.",
+            [bash("echo 1 > a.csv"), say("Delivered.")],
+            seconds=4,
+        )
+        self.assertEqual((answer, len(prompts)), ("Delivered.", 2))
+
+    def test_a_short_checkable_task_keeps_a_usable_work_window(self):
+        self.shorten(WORK_SEC=2400, VERIFY_ROUNDS=1)
+        wrap_up, kept, settle, floor, work, rounds = harness.time_budget(900)
+        self.assertEqual((wrap_up, kept, settle, rounds), (180, 0, 600, 0))
+        self.assertGreaterEqual(work, harness.MIN_WORK_SEC)
+        self.assertLessEqual(floor + work, 900)
+
+        wrap_up, kept, settle, floor, work, rounds = harness.time_budget(960)
+        self.assertEqual((wrap_up, kept, settle, rounds), (180, 120, 600, 1))
+        self.assertGreaterEqual(work, harness.MIN_WORK_SEC)
+        self.assertLessEqual(floor + work, 960)
+
+    def test_floor_reservations_cannot_make_command_or_model_time_negative(self):
+        class Clock:
+            def time_left(self):
+                return 10
+
+        agent = object.__new__(harness.Agent)
+        agent.session = Clock()
+        agent.deadline = time.monotonic() + 1
+        self.assertEqual(agent.cut(20), 0)
+        self.assertEqual(agent.command_time(20), 0)
+
+    def test_delivery_is_not_checked_after_its_usable_window_is_gone(self):
+        class Box:
+            async def delivery_problems(self):
+                raise AssertionError("delivery check should not run")
+
+        class Worker:
+            box = Box()
+
+            def left(self):
+                return -1
+
+            class Session:
+                async def log(self, text):
+                    pass
+
+            session = Session()
+
+        self.assertEqual(asyncio.run(harness.settle_delivery(Worker(), 10)), "")
 
     def test_a_missing_file_is_asked_for_after_the_budget(self):
         _, prompts, folder = run(

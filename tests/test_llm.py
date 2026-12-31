@@ -1,0 +1,135 @@
+"""Focused unit tests for provider parsing and error adaptation."""
+
+from types import SimpleNamespace
+import pathlib
+import sys
+import types
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+anthropic_stub = types.ModuleType("anthropic")
+class _AnthropicError(Exception):
+    pass
+anthropic_stub.APIStatusError = _AnthropicError
+anthropic_stub.APIError = _AnthropicError
+anthropic_stub.AsyncAnthropic = object
+sys.modules.setdefault("anthropic", anthropic_stub)
+
+openai_stub = types.ModuleType("openai")
+class _OpenAIError(Exception):
+    pass
+class _AsyncOpenAI:
+    def __init__(self, *args, **kwargs):
+        pass
+openai_stub.APIStatusError = _OpenAIError
+openai_stub.APIError = _OpenAIError
+openai_stub.AsyncOpenAI = _AsyncOpenAI
+sys.modules.setdefault("openai", openai_stub)
+
+import llm
+
+
+def part(index=0, call_id=None, name=None, arguments=None, **provider_fields):
+    function = {}
+    if name is not None:
+        function["name"] = name
+    if arguments is not None:
+        function["arguments"] = arguments
+    value = {"index": index, "function": function}
+    if call_id is not None:
+        value["id"] = call_id
+    value.update(provider_fields)
+    return value
+
+
+class StreamedToolCalls(unittest.TestCase):
+    def test_distinct_ids_with_duplicate_indices_remain_separate(self):
+        calls = []
+        llm.ChatBackend._add(calls, part(0, "call_a", "bash", '{"command":"ls"}'))
+        llm.ChatBackend._add(calls, part(0, "call_b", "read_file", '{"path":"a"}'))
+        self.assertEqual([c["id"] for c in calls], ["call_a", "call_b"])
+
+    def test_missing_ids_merge_argument_fragments(self):
+        calls = []
+        llm.ChatBackend._add(calls, part(0, name="bash", arguments='{"command":'))
+        llm.ChatBackend._add(calls, part(0, arguments='"ls"}'))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["name"], "bash")
+        self.assertEqual(calls[0]["arguments"], '{"command":"ls"}')
+
+    def test_missing_ids_and_duplicate_indices_keep_different_names(self):
+        calls = []
+        llm.ChatBackend._add(calls, part(0, name="bash", arguments='{"command":"ls"}'))
+        llm.ChatBackend._add(calls, part(0, name="read_file", arguments='{"path":"a"}'))
+        self.assertEqual([c["name"] for c in calls], ["bash", "read_file"])
+
+    def test_complete_arguments_for_same_name_start_a_new_call(self):
+        calls = []
+        llm.ChatBackend._add(calls, part(0, name="bash", arguments='{"command":"ls"}'))
+        llm.ChatBackend._add(calls, part(0, name="bash", arguments='{"command":"pwd"}'))
+        self.assertEqual(len(calls), 2)
+
+    def test_dict_and_namespace_provider_fields_are_safe(self):
+        ns = SimpleNamespace(
+            index=0,
+            id="call_signed",
+            function=SimpleNamespace(
+                name="bash",
+                arguments='{"command":"ls"}',
+                model_extra={"provider_name": "kept"},
+            ),
+            model_extra={"thought_signature": "abc"},
+        )
+        calls = []
+        llm.ChatBackend._add(calls, ns)
+        self.assertEqual(calls[0]["extra"]["thought_signature"], "abc")
+        self.assertEqual(calls[0]["function_extra"]["provider_name"], "kept")
+
+        calls = []
+        llm.ChatBackend._add(calls, part(
+            0,
+            "call_dict",
+            "read_file",
+            '{"path":"a"}',
+            model_extra={"thought_signature": "def"},
+        ))
+        self.assertEqual(calls[0]["extra"]["thought_signature"], "def")
+
+
+class ClassificationAndAdaptation(unittest.TestCase):
+    def test_model_context_window_exceeded_code_is_context(self):
+        exc = llm.classify(
+            400,
+            "invalid request",
+            "model_context_window_exceeded",
+        )
+        self.assertEqual(exc.kind, "context")
+
+    def test_context_message_is_still_context(self):
+        exc = llm.classify(400, "The prompt exceeds the maximum context window")
+        self.assertEqual(exc.kind, "context")
+
+    def test_chat_backend_adapts_unsupported_completion_limit(self):
+        chat = llm.ChatBackend.__new__(llm.ChatBackend)
+        chat.limit_name = "max_completion_tokens"
+        chat.max_output = 64000
+        chat.effort = None
+        chat.messages = []
+        self.assertTrue(chat.adapt(
+            "unsupported parameter: max_completion_tokens is not allowed"
+        ))
+        self.assertEqual(chat.limit_name, "max_tokens")
+
+    def test_chat_backend_adapts_effort_without_a_400_loop(self):
+        chat = llm.ChatBackend.__new__(llm.ChatBackend)
+        chat.limit_name = "max_completion_tokens"
+        chat.max_output = 64000
+        chat.effort = "high"
+        chat.messages = []
+        self.assertTrue(chat.adapt("reasoning_effort is unsupported"))
+        self.assertIsNone(chat.effort)
+
+
+if __name__ == "__main__":
+    unittest.main()

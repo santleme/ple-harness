@@ -18,8 +18,15 @@ import os
 import re
 from typing import Any
 
-import anthropic
-import openai
+try:
+    import anthropic
+except ModuleNotFoundError:
+    anthropic = None
+
+try:
+    import openai
+except ModuleNotFoundError:
+    openai = None
 
 MODEL = os.environ.get("MODEL_NAME", "")
 IS_CLAUDE = "claude" in MODEL.lower()
@@ -92,7 +99,17 @@ class Reply:
 
 def classify(status: int | None, message: str, code: str = "") -> ModelError:
     """Maps a provider's error to a `ModelError`."""
-    if CONTEXT_FULL.search(message) and status in (None, 200, 400, 413):
+    code_text = str(code or "")
+    context_code = re.search(
+        r"context.{0,12}(length|window)|context_length_exceeded"
+        r"|model_context_window_exceeded",
+        code_text,
+        re.I,
+    )
+    if (
+        context_code
+        or (CONTEXT_FULL.search(message) and status in (None, 200, 400, 413))
+    ):
         return ModelError("context", message)
     if status == 400 or "invalid" in code or code == "context_length_exceeded":
         return ModelError("request", message)
@@ -179,7 +196,28 @@ DELTA_FIELDS = {
 
 def extra_fields(part: Any, known: set[str]) -> dict[str, Any]:
     """Returns the provider's own fields, such as Gemini's thought signatures."""
-    fields = getattr(part, "model_extra", None) or {}
+    model_extra = getattr(part, "model_extra", None)
+    if not isinstance(model_extra, dict):
+        model_extra = {}
+    fields = dict(model_extra)
+    if isinstance(part, dict):
+        nested_extra = part.get("model_extra")
+        if isinstance(nested_extra, dict):
+            fields.update(nested_extra)
+        fields.update({
+            k: v
+            for k, v in part.items()
+            if k not in known and k != "model_extra"
+        })
+    else:
+        try:
+            fields.update({
+                k: v
+                for k, v in vars(part).items()
+                if k not in known and k != "model_extra"
+            })
+        except TypeError:
+            pass
     return {k: v for k, v in fields.items() if k not in known and v is not None}
 
 
@@ -273,11 +311,13 @@ class ChatBackend(Backend):
         self.partial = ""
         try:
             return await self._call(allow_tools)
-        except openai.APIStatusError as exc:
-            raise classify(exc.status_code, str(exc)) from exc
-        except openai.APIError as exc:  # a lost connection or an error in the stream
-            code = f"{getattr(exc, 'type', '')} {getattr(exc, 'code', '')}"
-            raise classify(None, str(exc), code) from exc
+        except Exception as exc:
+            if openai is not None and isinstance(exc, openai.APIStatusError):
+                raise classify(exc.status_code, str(exc)) from exc
+            if openai is not None and isinstance(exc, openai.APIError):
+                code = f"{getattr(exc, 'type', '')} {getattr(exc, 'code', '')}"
+                raise classify(None, str(exc), code) from exc
+            raise
 
     async def _call(self, allow_tools: bool) -> Reply:
         options: dict[str, Any] = {self.limit_name: self.max_output}
@@ -327,6 +367,8 @@ class ChatBackend(Backend):
                 self._add(calls, part)
         if finish is None:
             raise ModelError("retry", "the stream ended without a finish reason")
+        if str(finish or "") == "model_context_window_exceeded":
+            raise ModelError("context", "model_context_window_exceeded")
 
         message = {**extra, "role": "assistant", "content": reply.text or None}
         if reasoning:
@@ -370,17 +412,66 @@ class ChatBackend(Backend):
     def _add(calls: list[dict[str, Any]], part: Any) -> None:
         """Adds one streamed piece of a tool call to the call it belongs to.
 
-        Some servers give every parallel call the same index, or none, so a new
-        id always starts a new call.
+        IDs are authoritative.  An index is only a hint, and is never enough to
+        merge a piece that begins a second call (parallel providers often reuse
+        index 0).  Argument fragments are merged only while the current JSON
+        object is still incomplete.
         """
-        index, call_id = getattr(part, "index", None), getattr(part, "id", None) or ""
-        function = getattr(part, "function", None)
+        def field(obj: Any, name: str, default: Any = None) -> Any:
+            if isinstance(obj, dict):
+                return obj.get(name, default)
+            return getattr(obj, name, default)
+
+        index = field(part, "index")
+        call_id = field(part, "id") or ""
+        if not isinstance(call_id, str):
+            call_id = str(call_id)
+        function = field(part, "function")
+        function_name = field(function, "name") or ""
+        if not isinstance(function_name, str):
+            function_name = str(function_name)
+        arguments = field(function, "arguments") or ""
+        if not isinstance(arguments, str):
+            arguments = str(arguments)
+
         target = None
         if call_id:
             target = next((c for c in calls if c["id"] == call_id), None)
         else:
-            same = [c for c in calls if index is None or c["index"] == index]
-            target = same[-1] if same else None
+            candidates = (
+                [c for c in calls if c["index"] == index]
+                if index is not None
+                else [c for c in calls if c["index"] is None]
+            )
+            if candidates:
+                last = candidates[-1]
+
+                def arguments_complete(text: str) -> bool:
+                    if not text:
+                        return False
+                    try:
+                        value = json.loads(text)
+                        return isinstance(value, (dict, list))
+                    except (json.JSONDecodeError, TypeError, ValueError):
+                        return False
+
+                if function_name:
+                    if not last["name"]:
+                        target = last
+                    elif last["name"] == function_name:
+                        if not arguments or not arguments_complete(last["arguments"]):
+                            target = last
+                    # A different name, or arguments for an already-complete
+                    # call, starts a separate call even when the index repeats.
+                elif arguments:
+                    if not arguments_complete(last["arguments"]):
+                        target = last
+                    # A complete previous argument list plus a new argument
+                    # fragment is evidence of a second missing-ID call.
+                else:
+                    # Metadata-only chunks belong to the last call; they must
+                    # not accidentally establish a second call.
+                    target = last
         if target is None:
             target = {
                 "index": index, "id": call_id, "name": "", "arguments": "",
@@ -389,8 +480,8 @@ class ChatBackend(Backend):
             calls.append(target)
         target["extra"] = merged(target["extra"], extra_fields(part, CALL_FIELDS))
         if function:
-            target["name"] = target["name"] or getattr(function, "name", None) or ""
-            target["arguments"] += getattr(function, "arguments", None) or ""
+            target["name"] = target["name"] or function_name
+            target["arguments"] += arguments
             target["function_extra"] = merged(
                 target["function_extra"], extra_fields(function, FUNCTION_FIELDS)
             )
@@ -470,12 +561,14 @@ class AnthropicBackend(Backend):
         self.partial = ""
         try:
             return await self._call(allow_tools)
-        except anthropic.APIStatusError as exc:
-            raise classify(exc.status_code, str(exc), str(exc.type or "")) from exc
-        except anthropic.APIError as exc:
-            raise ModelError("retry", str(exc)) from exc
-        except ValueError as exc:  # the SDK could not parse a tool's input
-            raise ModelError("retry", f"unreadable tool input: {exc}") from exc
+        except Exception as exc:
+            if anthropic is not None and isinstance(exc, anthropic.APIStatusError):
+                raise classify(exc.status_code, str(exc), str(exc.type or "")) from exc
+            if anthropic is not None and isinstance(exc, anthropic.APIError):
+                raise ModelError("retry", str(exc)) from exc
+            if isinstance(exc, ValueError):
+                raise ModelError("retry", f"unreadable tool input: {exc}") from exc
+            raise
 
     async def _call(self, allow_tools: bool) -> Reply:
         options: dict[str, Any] = {}
@@ -529,7 +622,9 @@ class AnthropicBackend(Backend):
             # may end in half a tool call, so it never enters the history
             reply.stop, reply.calls = "refusal", []
             return reply
-        if message.stop_reason in ("max_tokens", "model_context_window_exceeded"):
+        if message.stop_reason == "model_context_window_exceeded":
+            raise ModelError("context", "model_context_window_exceeded")
+        if message.stop_reason == "max_tokens":
             reply.stop = "length"
         elif reply.calls:
             reply.stop = "tools"
