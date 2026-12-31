@@ -51,15 +51,27 @@ UNSUPPORTED = re.compile(
     re.I,
 )
 
+REQUEST_FIELDS = re.compile(
+    r"\b(?:tool_choice|tool_use|tool_result|tool_call_id|tools|thought_signature|signature"
+    r"|thinking|cache_control|reasoning_effort|effort|max_tokens|max_completion_tokens"
+    r"|temperature|image_url)\b"
+)
 NO_IMAGE = "[image removed: the model could not read it]"
 
 
 class ModelError(Exception):
     """A failed model call. `kind` is `retry`, `context`, `request` or `fatal`."""
 
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, status: int | None = None, code: str = ""):
         super().__init__(message)
-        self.kind = kind
+        self.kind, self.status, self.code = kind, status, code
+
+    def brief(self) -> str:
+        """The failure without the provider's message, which may quote the task."""
+        parts = [self.kind, f"HTTP {self.status}" if self.status else ""]
+        parts += re.findall(r"\b[a-zA-Z]+(?:_[a-zA-Z]+)+\b", self.code)
+        parts += sorted(set(REQUEST_FIELDS.findall(str(self))))
+        return " ".join(filter(None, parts))
 
 
 @dataclasses.dataclass
@@ -110,12 +122,12 @@ def classify(status: int | None, message: str, code: str = "") -> ModelError:
         context_code
         or (CONTEXT_FULL.search(message) and status in (None, 200, 400, 413))
     ):
-        return ModelError("context", message)
+        return ModelError("context", message, status, code_text)
     if status == 400 or "invalid" in code or code == "context_length_exceeded":
-        return ModelError("request", message)
+        return ModelError("request", message, status, code_text)
     if status in (None, 200, 408, 409, 429) or status >= 500:
-        return ModelError("retry", message)
-    return ModelError("fatal", message)
+        return ModelError("retry", message, status, code_text)
+    return ModelError("fatal", message, status, code_text)
 
 
 class Backend:
@@ -313,7 +325,9 @@ class ChatBackend(Backend):
             return await self._call(allow_tools)
         except Exception as exc:
             if openai is not None and isinstance(exc, openai.APIStatusError):
-                raise classify(exc.status_code, str(exc)) from exc
+                error = classify(exc.status_code, str(exc))
+                error.code = f"{exc.type} {exc.code}"  # for the log only
+                raise error from exc
             if openai is not None and isinstance(exc, openai.APIError):
                 code = f"{getattr(exc, 'type', '')} {getattr(exc, 'code', '')}"
                 raise classify(None, str(exc), code) from exc

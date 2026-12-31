@@ -308,3 +308,16 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Testes**: 11 novos ou reescritos falham no código da 020; 74 de 74 passam.
 - **Infra**: `kit check --cancel-test` passou para Neon e Opus 5.5 com modelo simulado, 40 chamadas ao todo e nenhum HTTP 400. Com compactação forçada, o código da 020 recebe 400 do simulador no Opus, porque ele amarra a assinatura do raciocínio às ferramentas; este código não recebe.
 - **Score e custo**: não medidos.
+
+## 022: logs sem conteúdo da tarefa (2026-12-31)
+
+- **Problema**: o `AGENTS.md` proíbe registrar conteúdo das tarefas. O log levava até 400 caracteres dos argumentos de cada ferramenta, até 2.000 da resposta do revisor e as mensagens de erro, que podem citar o pedido.
+- **Mudança** (parte do PR #3, ajustada)
+  - Ferramenta: só o nome e, em `mcp_call`, o nome da ferramenta MCP se ela estiver no catálogo. O PR gravava também os nomes dos argumentos, que vêm do modelo.
+  - Erro do modelo: categoria, código HTTP, tipo do erro e os campos do pedido que a mensagem cita. O PR deixava só a categoria, e um 400 ficava sem causa.
+  - Erro inesperado: tipo e linhas do código onde aconteceu, sem a mensagem.
+  - Revisão: só o tamanho.
+- **O que se perde**: pouco. As linhas do harness não trazem mais os comandos, mas o `relay.log` do kit local já grava cada comando e a sua saída.
+- **Infra**: `kit check --cancel-test` passou para Neon e Opus 5.5 com modelo simulado, 40 chamadas ao todo e nenhum HTTP 400.
+- **Testes**: 5 novos e 1 alterado falham no código anterior; 79 de 79 passam.
+- **Score e custo**: não medidos; nenhum texto enviado ao modelo mudou.

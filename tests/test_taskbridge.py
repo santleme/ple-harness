@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import io
 import json
 import pathlib
 import sys
@@ -161,6 +162,40 @@ class TaskBridge(unittest.TestCase):
             self.assertFalse(any(message["type"] == "error" for message in sent))
 
         asyncio.run(run())
+
+    def test_a_frame_that_is_not_json_is_not_copied(self):
+        secret, err = "text taken from the task", io.StringIO()
+
+        async def read():
+            session = taskbridge.Session(FakeWS([secret]), {"instruction": ""})
+            await session._read()
+
+        with contextlib.redirect_stderr(err):
+            asyncio.run(read())
+        self.assertIn("skipped a frame", err.getvalue())
+        self.assertNotIn(secret, err.getvalue())
+
+    def test_a_crash_leaves_its_place_but_not_its_message(self):
+        class OpenWS(FakeWS):
+            def __aiter__(self):
+                async def frames():
+                    await asyncio.Future()
+                    yield ""
+
+                return frames()
+
+        secret, err = "text taken from the task", io.StringIO()
+
+        async def handler(session):
+            raise RuntimeError(secret)
+
+        ws = OpenWS([json.dumps({"type": "task", "instruction": ""})])
+        with contextlib.redirect_stderr(err):
+            asyncio.run(taskbridge._session(ws, handler))
+        self.assertIn("RuntimeError", err.getvalue())
+        self.assertIn("test_taskbridge.py:", err.getvalue())
+        self.assertNotIn(secret, err.getvalue() + "".join(ws.sent))
+        self.assertEqual(json.loads(ws.sent[-1])["type"], "error")
 
 
 if __name__ == "__main__":

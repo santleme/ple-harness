@@ -10,7 +10,7 @@ Harness for the PLE competition. Works with Gemini 4 Neon and Claude Opus 5.5.
 | `telemetry.py` | Token and time counts per role and phase, printed to the serve log |
 | `llm.py` | Model backends: OpenAI Chat Completions, Anthropic Messages |
 | `verify_delivery.py` | Finds the files the task names, and opens the new ones, before a run may end |
-| `taskbridge.py` | Evaluator protocol; unmodified copy of the PLE sample |
+| `taskbridge.py` | Evaluator protocol; the PLE sample, changed to log no task content and to stop at the deadline |
 
 A worker does the task, then reads its files once more against it. Before the run may end, code looks on disk for the files
 the task names and hands the work back if one is missing or does not open. An

@@ -53,6 +53,7 @@ class Session:
         self.instruction, self.workdir = instruction, workdir
         self.limits, self.mcp_servers, self.final_message = {}, [], ""
         self.deadline = time.monotonic() + seconds
+        self.logs = []
 
     def time_left(self):
         return self.deadline - time.monotonic()
@@ -79,7 +80,7 @@ class Session:
             raise taskbridge.TaskError(str(exc)) from exc
 
     async def log(self, text):
-        pass
+        self.logs.append(text)
 
     async def usage(self, *args):
         pass
@@ -248,7 +249,8 @@ class DeliveryInspection(unittest.TestCase):
             "Write big.csv.", "/app/big.csv\n=== named ===\n/app/big.csv\n"
         )
         self.assertEqual(problems, [])
-        self.assertIn("over the 10 MB", logged[0])
+        self.assertTrue(logged)
+        self.assertNotIn("big.csv", "".join(logged))
 
     def test_names_that_may_be_in_an_unread_zip_are_not_called_missing(self):
         problems, _ = self.problems_when_unreadable(
@@ -407,6 +409,57 @@ class ToolBatches(unittest.TestCase):
             [[i.mime for i in c.images] for c in calls],
             [["image/png"], [], ["image/gif"]],
         )
+
+
+class Logs(unittest.TestCase):
+    """The rules forbid logging task content, and failures must stay traceable."""
+
+    SECRET = "text taken from the task"
+
+    def played(self, *steps):
+        logs = []
+
+        async def log(session, text):
+            logs.append(text)
+
+        with (
+            unittest.mock.patch.object(Session, "log", log),
+            unittest.mock.patch.multiple(harness, VERIFY_ROUNDS=1, FINAL_CHECK=False),
+        ):
+            answer, _, _ = run("Write a.csv.", [bash("echo 1 > a.csv"), *steps])
+        return answer, "\n".join(logs)
+
+    def test_tool_calls_leave_their_name_only(self):
+        box = harness.Toolbox(Session("", tempfile.mkdtemp()), telemetry.Telemetry())
+        box.mcp["cad__export"] = (None, {"name": "export"})
+        for name, args in (
+            ("write_file", {"path": "a", "content": self.SECRET}),
+            ("write_file", {self.SECRET: 1}),
+            ("mcp_call", {"tool": "cad__export", "arguments": {"x": self.SECRET}}),
+            ("mcp_call", {"tool": self.SECRET, "arguments": {}}),
+            (self.SECRET, {}),
+        ):
+            call = llm.Call("1", name, args)
+            asyncio.run(box.run(call, {"write_file", "mcp_call"}, 60))
+        logs = "\n".join(box.session.logs)
+        self.assertNotIn(self.SECRET, logs)
+        self.assertIn("write_file", logs)
+        self.assertIn("cad__export", logs)
+
+    def test_a_review_is_not_copied(self):
+        answer, logs = self.played(say("Done."), say(f"1. {self.SECRET}"), say("Fixed."))
+        self.assertEqual(answer, "Fixed.")
+        self.assertIn("review", logs)
+        self.assertNotIn(self.SECRET, logs)
+
+    def test_a_refused_request_says_why_without_quoting_it(self):
+        refused = llm.classify(
+            400, f"tool_choice: not supported near '{self.SECRET}'", "invalid_request_error"
+        )
+        _, logs = self.played(refused, say("Done."), say("PASS"))
+        for part in ("400", "invalid_request_error", "tool_choice"):
+            self.assertIn(part, logs)
+        self.assertNotIn(self.SECRET, logs)
 
 
 class FinalCheck(unittest.TestCase):
