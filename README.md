@@ -9,12 +9,13 @@ Harness for the PLE competition. Works with Gemini 4 Neon and Claude Opus 5.5.
 | `harness.py` | Prompts, tools, MCP, worker loop, review by a fresh checker |
 | `telemetry.py` | Token and time counts per role and phase, printed to the serve log |
 | `llm.py` | Model backends: OpenAI Chat Completions, Anthropic Messages |
-| `verify_delivery.py` | Opens delivered files and compares values with stated limits (off by default) |
+| `verify_delivery.py` | Finds the files the task names, and opens the new ones, before a run may end |
 | `taskbridge.py` | Evaluator protocol; unmodified copy of the PLE sample |
 
-A worker does the task. A checker then reviews the files in a new conversation
-without write tools, and the worker fixes what it confirms. Each conversation
-only grows: past `COMPACT_AT_TOKENS` it restarts from the task and the model's
+A worker does the task. Before the run may end, code looks on disk for the files
+the task names and hands the work back if one is missing or does not open. An
+optional checker then reviews the files in a new conversation without write
+tools, and the worker fixes what it confirms. Each conversation only grows: past `COMPACT_AT_TOKENS` it restarts from the task and the model's
 own notes, so thought signatures and the prompt cache stay valid.
 
 ## Settings (`env` in `submission.yaml`)
@@ -22,12 +23,11 @@ own notes, so thought signatures and the prompt cache stay valid.
 | Variable | Default |
 |---|---|
 | `REASONING_EFFORT` | `max` for Claude, `high` for others |
-| `VERIFY_ROUNDS` | `1`; `0` turns the review off |
+| `VERIFY_ROUNDS` | `0`; `1` adds a review by a fresh agent |
 | `COMPACT_AT_TOKENS` | `150000` |
 | `MAX_OUTPUT_TOKENS` | `64000` |
-| `DELIVERY_CHECK`, `EXPERIMENT_LOG`, `FINAL_CHECK` | off; `1` turns on a mechanism under test (`experiments.md`) |
-| `VISION` | off; `1` gives the agent `view_image` (images and PDF pages) and shows it the images that MCP tools return |
-| `PATIENT_RETRY` | off; `1` keeps retrying a failed model call every 120 s while the task has time left |
+| `EXPERIMENT_LOG`, `FINAL_CHECK` | off; `1` turns on a mechanism under test (`experiments.md`) |
+| `VISION` | `1` in `submission.yaml`; gives the agent `view_image` (images and PDF pages) and shows it the images that MCP tools return |
 | `MODEL_API_STYLE` | `anthropic` for Claude with a native endpoint, else `chat` |
 
 ## Check
@@ -36,6 +36,10 @@ From a clone of the PLE repository next to this one, with `MODEL_PROXY_URL` and
 `MODEL_PROXY_KEY` set (see its `kit/model_proxy`):
 
     uv run python -m kit check ../ple-harness --cancel-test
+
+The tests in `tests/` need only `requirements.txt` and no model:
+
+    python -m unittest discover tests
 
 ## License
 

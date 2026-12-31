@@ -24,14 +24,14 @@ import telemetry
 import verify_delivery
 from llm import Call, ModelError, Tool
 
-VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "1"))
+VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "0"))
 # Mechanisms under test, each off unless its variable is 1 (see experiments.md)
-DELIVERY_CHECK = os.environ.get("DELIVERY_CHECK") == "1"
 EXPERIMENT_LOG = os.environ.get("EXPERIMENT_LOG") == "1"
 FINAL_CHECK = os.environ.get("FINAL_CHECK") == "1"
 VISION = os.environ.get("VISION") == "1"
-PATIENT_RETRY = os.environ.get("PATIENT_RETRY") == "1"  # until the time runs out
-DELIVERY_ROUNDS = 2  # times an unresolved delivery check is handed back
+DELIVERY_ROUNDS = 2  # times a missing deliverable is handed back
+DELIVERY_SEC = 600  # kept for that, on tasks long enough to be reviewed
+RESCUES = 2  # conversations restarted after a request the provider refuses
 COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "150000"))
 TOOL_RESULT_CHARS = 30_000
 # MCP tools beyond this go behind mcp_find / mcp_call instead of in every request
@@ -39,7 +39,8 @@ DIRECT_MCP_CHARS, DIRECT_MCP_TOOLS = 40_000, 100
 WRAP_UP_SEC = 180  # kept for the final summary; a quarter of a short task
 MIN_CHECK_SEC = 900  # tasks shorter than this are not reviewed
 CHECK_SHARE = 0.2  # of the time, kept for the review and its fixes
-RETRY_WAITS = (5, 15, 30, 60, 120)
+RETRY_WAITS = (5, 15, 30, 60, 120)  # the last one repeats until the time runs out
+START_MARK = "/tmp/.ple-start"  # files newer than this one are the agent's
 IMAGE_BYTES = 3_700_000  # 5 MB in base64, the smallest limit among the providers
 IMAGE_TYPES = {
     b"\x89PNG": "image/png",
@@ -115,16 +116,15 @@ CLOSE_REVIEW = """\
 Answer with the numbered list of the defects you have confirmed so far, or PASS \
 if there are none."""
 
-CHECK_MISSING = """\
-Before this is final, call check_delivery on what you delivered. Then answer \
-again with the complete final summary."""
+UNDELIVERED = """\
+Your files were looked for on disk, and this was found:
 
-CHECK_FAILED = """\
-check_delivery was run again on your final files:
+{problems}
 
-{report}
-
-Resolve the problems, then answer again with the complete final summary."""
+Produce now whatever the task asks for that is missing or broken, with the work \
+you already have, and improve it afterwards. A name that is only an example or \
+a placeholder needs nothing. Then answer again with the complete final summary; \
+it replaces the earlier one and must not mention this message."""
 
 FINAL = """\
 Before this is final, go back to the task:
@@ -140,6 +140,9 @@ This conversation is about to be cleared to save context. Write the notes you \
 need to continue without it: what you found in the files, every file you created \
 or changed (path and state), the numbers and decisions so far, and what remains \
 to do. Be specific. The task's text will be kept."""
+NO_NOTES = """\
+(They could not be written. Look at the files in the working directory to see \
+how far the work got.)"""
 
 
 def spec(name: str, description: str, required: list[str], **properties: Any) -> Tool:
@@ -189,36 +192,6 @@ VISION_TOOL = spec(
     path=TEXT,
     page={"type": "integer", "description": "Page of a PDF. Default 1."},
     dpi={"type": "integer", "description": "For a PDF. Default 110."},
-)
-DELIVERY_TOOL = spec(
-    "check_delivery",
-    "Open your delivered files and compare values read back from them with the "
-    "limits the task and its documents set. Reports problems and margins.",
-    ["files"],
-    files={"type": "array", "items": TEXT, "description": "Every deliverable's path."},
-    command={
-        "type": "string",
-        "description": "Bash command that reads the delivered files and prints one "
-        "line of JSON: {name: number}. Print the value itself, not its "
-        "distance to the limit.",
-    },
-    checks={
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {
-                "name": TEXT,
-                "op": {"type": "string", "enum": ["<=", ">=", "<", ">", "=="]},
-                "limit": {"type": "number"},
-                "requirement": {"type": "string", "description": "Its wording."},
-                "source": {
-                    "type": "string",
-                    "description": "Document and clause, if not the task itself.",
-                },
-            },
-            "required": ["name", "op", "limit", "requirement"],
-        },
-    },
 )
 EXPERIMENT_TOOL = spec(
     "run_experiment",
@@ -272,7 +245,6 @@ class Toolbox:
         self.mcp_tools: list[Tool] = []
         self.mcp_prompt = ""
         self.meter = meter
-        self.delivery: dict[str, Any] | None = None  # the last check_delivery call
         self.trials: list[str] = []
         self.images: list[llm.Image] = []  # shown by the call that is running
 
@@ -346,9 +318,6 @@ class Toolbox:
                 return clip(await self.bash(floor, **args))
             if name == "run_experiment":
                 return await self.run_experiment(floor, **args)
-            if name == "check_delivery":
-                self.delivery = args
-                return clip((await self.check_delivery(floor, **args))[1])
             return clip(await getattr(self, name)(**args))
         except (KeyError, TypeError) as exc:
             return f"error: wrong arguments for {name}: {exc}"
@@ -422,36 +391,34 @@ class Toolbox:
         rows = [f"{n}. {t}" for n, t in enumerate(self.trials, 1)][first:]
         return "Trials so far:\n" + "\n".join(rows) if rows else ""
 
-    async def check_delivery(
-        self,
-        floor: float,
-        files: list[str],
-        command: str = "",
-        checks: list[dict[str, Any]] | None = None,
-    ) -> tuple[bool, str]:
-        """Returns (no problems, report) for the files as they are now."""
-        problems, margins, opened = [], [], 0
-        for path in files:
+    async def mark_start(self) -> None:
+        await self.session.exec(f": > {START_MARK}", 30)
+
+    async def delivery_problems(self) -> list[str]:
+        """What is wrong with the deliverables on disk, as far as code can tell."""
+        names = verify_delivery.named_files(self.session.instruction)
+        found = await self.session.exec(
+            verify_delivery.find_command(START_MARK, names, self.session.workdir), 120
+        )
+        if found["timed_out"]:
+            return []  # nothing is known, so nothing is claimed
+        new, known = verify_delivery.parse_found(found["output"])
+        problems, inside = [], set()
+        for path in sorted(new & known | {p for p in new if p.endswith(".zip")})[:20]:
             try:
-                data = await self.session.read_file(self.path(path))
-            except taskbridge.TaskError as exc:
-                if "10 MB" not in str(exc):  # it exists, but is too large to open here
-                    problems.append(f"{path} cannot be read: {exc}")
-                continue
-            opened += 1
+                data = await self.session.read_file(path)
+            except taskbridge.TaskError:
+                continue  # over 10 MB, or gone since
             problems += await asyncio.to_thread(verify_delivery.inspect, path, data)
-        if checks:
-            output = await self.bash(floor, command or "true")
-            try:
-                values = verify_delivery.parse_values(output)
-            except ValueError as exc:
-                problems.append(f"{exc}:\n{clip(output, 1500)}")
-            else:
-                more, margins = verify_delivery.compare(
-                    checks, values, self.session.instruction
-                )
-                problems += more
-        return not problems, verify_delivery.render(problems, margins, opened)
+            inside |= verify_delivery.members(data)
+        present = {posixpath.basename(p) for p in known} | inside
+        if missing := sorted(names - present):
+            problems.append(
+                "Named in the task, but not on disk: " + ", ".join(missing[:20])
+            )
+        if not new:
+            problems.append("You have written no document outside /tmp.")
+        return problems
 
     def show(self, mime: Any, data: Any) -> bool:
         """Queues a base64 image for the model. False if it cannot be shown."""
@@ -530,6 +497,7 @@ class Agent:
         self.names = {t.name for t in tools}
         self.public = public  # its text is the task's final message
         self.closing = CLOSE_WORK if public else CLOSE_REVIEW
+        self.rescues = 0
         self.chat = llm.conversation(system, tools)
         self.chat.user(task)
 
@@ -619,7 +587,7 @@ class Agent:
         `kind` is `turn`, or `notes` or `closing`, which may not use tools.
         """
         waits = iter(RETRY_WAITS)
-        if PATIENT_RETRY and self.left() != float("inf"):
+        if self.left() != float("inf"):
             waits = itertools.chain(RETRY_WAITS, itertools.repeat(RETRY_WAITS[-1]))
         while True:
             left = self.left() - floor
@@ -632,12 +600,18 @@ class Agent:
             except ModelError as exc:
                 await self.session.log(f"model call failed ({exc.kind}): {str(exc)[:500]}")
                 if exc.kind == "context" and len(self.chat.messages) > 1:
-                    self.restart(
-                        "(They could not be written. Look at the files in the "
-                        "working directory to see how far the work got.)"
-                    )
+                    self.restart(NO_NOTES)
                     continue
                 if exc.kind == "request" and self.chat.adapt(str(exc)):
+                    continue
+                if (
+                    exc.kind == "request"
+                    and kind == "turn"
+                    and len(self.chat.messages) > 1
+                    and self.rescues < RESCUES
+                ):
+                    self.rescues += 1
+                    self.restart(NO_NOTES)
                     continue
                 wait = next(waits, None) if exc.kind == "retry" else None
                 if wait is None:
@@ -663,6 +637,11 @@ class Agent:
             reply = await self.complete(floor, "notes")
         except OutOfTime:
             return  # the loop wraps up next; the conversation is still whole
+        except ModelError as exc:
+            if exc.kind != "request":
+                raise
+            self.restart(NO_NOTES)
+            return
         if reply.text.strip():
             self.restart(reply.text)
             await self.session.log("context: replaced the conversation with notes")
@@ -687,22 +666,21 @@ async def ask_again(worker: Agent, message: str, floor: float) -> str:
 
 
 async def settle_delivery(worker: Agent, floor: float) -> str:
-    """Has the worker check its delivery, and repeats its check on the result."""
-    box, answer = worker.box, ""
+    """Hands the work back while a deliverable is missing or does not open."""
+    answer, before = "", None
     for _ in range(DELIVERY_ROUNDS):
         if worker.left() - floor < 120:
             break
-        if box.delivery is None:
-            message = CHECK_MISSING
-        else:
-            try:
-                passed, report = await box.check_delivery(floor, **box.delivery)
-            except (TypeError, ValueError, AttributeError, taskbridge.TaskError) as exc:
-                passed, report = False, f"It could not run: {exc}"
-            await worker.session.log(f"delivery check: {'ok' if passed else 'problems'}")
-            if passed:
-                break
-            message = CHECK_FAILED.format(report=clip(report, 6000))
+        try:
+            problems = await worker.box.delivery_problems()
+        except (taskbridge.TaskError, KeyError, ValueError) as exc:
+            await worker.session.log(f"delivery not checked: {exc}")
+            break
+        await worker.session.log(f"delivery: {len(problems)} problem(s)")
+        if not problems or problems == before:  # seen, and left as it is
+            break
+        before = problems
+        message = UNDELIVERED.format(problems="\n".join(f"- {p}" for p in problems))
         answer = await ask_again(worker, message, floor) or answer
     return answer
 
@@ -721,6 +699,11 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
     wrap_up = WRAP_UP_SEC if total is None else min(WRAP_UP_SEC, total / 4)
     rounds = VERIFY_ROUNDS if total is None or total >= MIN_CHECK_SEC else 0
     kept = CHECK_SHARE * (total or 0) if rounds else 0.0
+    settle = DELIVERY_SEC if total is not None and total >= MIN_CHECK_SEC else 0
+    try:
+        await box.mark_start()
+    except taskbridge.TaskError as exc:
+        await session.log(f"start not marked: {exc}")
 
     worker = Agent(
         session,
@@ -733,7 +716,6 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
         READ_TOOLS
         + [VISION_TOOL] * VISION
         + WRITE_TOOLS
-        + [DELIVERY_TOOL] * DELIVERY_CHECK
         + [EXPERIMENT_TOOL] * EXPERIMENT_LOG
         + box.mcp_tools,
         session.instruction,
@@ -741,14 +723,13 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
         meter=meter,
     )
     meter.phase("worker/work")
-    answer = await worker.run(wrap_up + kept)
-    if FINAL_CHECK and worker.left() - wrap_up - kept >= 120:
+    answer = await worker.run(wrap_up + kept + settle)
+    if FINAL_CHECK and worker.left() - wrap_up - kept - settle >= 120:
         meter.phase("worker/final-check")
         again = FINAL.format(task=session.instruction)
-        answer = await ask_again(worker, again, wrap_up + kept) or answer
-    if DELIVERY_CHECK:
-        meter.phase("worker/delivery-check")
-        answer = await settle_delivery(worker, wrap_up + kept) or answer
+        answer = await ask_again(worker, again, wrap_up + kept + settle) or answer
+    meter.phase("worker/delivery")
+    answer = await settle_delivery(worker, wrap_up + kept) or answer
     for _ in range(rounds):
         # half of what is left past the wrap-up is for the fixes
         spare = worker.left() - wrap_up

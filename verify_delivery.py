@@ -1,11 +1,7 @@
-"""Checks delivered files against requirements the agent took from the task.
+"""Tells from the disk whether the deliverables are there and open.
 
-It knows nothing about any task or grader. The agent names its deliverables, a
-command that reads values back out of them, and the limits the task states,
-each with its wording and source. This module opens the files, compares the
-values and reports the margins. It sets no margin of its own: whether one is
-wide enough depends on how exact the agent's calculation is, so the agent
-decides.
+It knows nothing about any task or grader: only the file names the task's own
+text mentions, and which files are newer than the start of the run.
 """
 
 from __future__ import annotations
@@ -13,21 +9,59 @@ from __future__ import annotations
 import csv
 import io
 import json
-import math
 import posixpath
 import re
+import shlex
 import zipfile
-from typing import Any
 
+SUFFIXES = (
+    "zip docx xlsx xlsm pptx pdf csv json md txt html xml yaml yml py ifc dxf step"
+    " stl png svg"
+).split()
+# not `<P>.dxf`, `{P}.dxf` or `*.dxf`, which stand for several files
+NAMED = re.compile(
+    r"(?<![\w}>*])[\w./-]*[\w-]\.(?:" + "|".join(SUFFIXES) + r")\b", re.I
+)
+SKIPPED = "/proc /sys /dev /tmp /var /run /usr /etc /opt /lib /root/.cache".split()
+SPLIT = "=== named ==="
 MAX_UNPACKED_BYTES = 200_000_000
 CELL_ERRORS = re.compile(rb'<c [^>]*t="e"[^>]*>.*?<v>([^<]*)</v>', re.S)
-OPS = {
-    "<=": lambda value, limit: value <= limit,
-    ">=": lambda value, limit: value >= limit,
-    "<": lambda value, limit: value < limit,
-    ">": lambda value, limit: value > limit,
-    "==": lambda value, limit: math.isclose(value, limit, rel_tol=1e-9, abs_tol=1e-12),
-}
+
+
+def named_files(task: str) -> set[str]:
+    """The base names of the files a task's text mentions."""
+    return {posixpath.basename(m) for m in NAMED.findall(task)}
+
+
+def find_command(mark: str, names: set[str], workdir: str) -> str:
+    """Lists the documents newer than `mark`, then every file with one of `names`."""
+    roots = " ".join(dict.fromkeys([shlex.quote(workdir), "/"]))
+    skipped = " -o ".join(
+        [f"-path {d}" for d in SKIPPED] + ["-name '.?*'", "-name node_modules"]
+    )
+    files = f"find {roots} \\( {skipped} \\) -prune -o -type f"
+    kinds = " -o ".join(f"-iname '*.{s}'" for s in SUFFIXES)
+    wanted = " -o ".join(f"-name {shlex.quote(n)}" for n in sorted(names))
+    new = f"{files} -newer {mark} \\( {kinds} \\) -print | head -c 40000"
+    known = f"{files} \\( {wanted} \\) -print | head -c 40000" if names else "true"
+    return f"[ -e {mark} ] && {{ {new}; echo '{SPLIT}'; {known}; }} 2>/dev/null"
+
+
+def parse_found(output: str) -> tuple[set[str], set[str]]:
+    """Returns (new documents, files the task names) from `find_command`'s output."""
+    if SPLIT not in output:
+        raise ValueError("the file listing is incomplete")
+    new, _, known = output.partition(SPLIT)
+    return set(new.split("\n")) - {""}, set(known.split("\n")) - {""}
+
+
+def members(data: bytes) -> set[str]:
+    """The base names inside a zip archive; none if it is not one."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return {posixpath.basename(n) for n in archive.namelist()}
+    except zipfile.BadZipFile:
+        return set()
 
 
 def inspect(name: str, data: bytes, depth: int = 0) -> list[str]:
@@ -74,76 +108,3 @@ def _archive(name: str, data: bytes, suffix: str, depth: int) -> list[str]:
                         sheet = posixpath.basename(info.filename)
                         problems.append(f"{name}: {len(found)} error cell(s) in {sheet} ({kinds})")
     return problems
-
-
-def _plain(text: str) -> str:
-    return re.sub(r"[\W_]+", " ", text).strip().lower()
-
-
-def parse_values(output: str) -> dict[str, Any]:
-    """Reads the JSON object that the agent's command printed last."""
-    for line in reversed(output.strip().splitlines()):
-        try:
-            values = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(values, dict):
-            return values
-    raise ValueError("the command did not print a JSON object on one line")
-
-
-def compare(
-    checks: list[dict[str, Any]], values: dict[str, Any], task: str
-) -> tuple[list[str], list[tuple[float, str]]]:
-    """Returns (problems, [(relative margin, line)]) for the stated limits."""
-    problems, margins = [], []
-    known = _plain(task)
-    for check in checks:
-        name, op = str(check.get("name")), str(check.get("op"))
-        wording = str(check.get("requirement") or "")
-        source = str(check.get("source") or "")
-        if not source and (not _plain(wording) or _plain(wording) not in known):
-            problems.append(
-                f"{name}: its requirement is not the task's wording and names no source"
-            )
-        try:
-            value, limit = float(values[name]), float(check["limit"])
-            passed = OPS[op](value, limit)
-        except KeyError as exc:
-            problems.append(f"{name}: no value, limit or known operator ({exc})")
-            continue
-        except (TypeError, ValueError) as exc:
-            problems.append(f"{name}: not a number ({exc})")
-            continue
-        if not math.isfinite(value):
-            problems.append(f"{name}: {value} is not a finite number")
-            continue
-        line = f"{name}: {value:g} {op} {limit:g}"
-        if not passed:
-            problems.append(f"{line} is false")
-        elif op != "==":
-            # Against 0 there is no relative margin, so it is listed first, unhidden.
-            margins.append((abs(limit - value) / abs(limit) if limit else -1.0, line))
-    return problems, sorted(margins)
-
-
-def render(problems: list[str], margins: list[tuple[float, str]], files: int) -> str:
-    """The report the agent reads."""
-    lines = [f"{files} file(s) opened, {len(margins)} limit(s) met with these margins:"]
-    unknown = [text for share, text in margins if share < 0]
-    known = [m for m in margins if m[0] >= 0]
-    lines += [f"- {text} (margin {100 * share:.3g}%)" for share, text in known[:12]]
-    if len(known) > 12:
-        lines.append(f"- {len(known) - 12} more, all wider")
-    if unknown:
-        lines.append("Compared with 0, so the margin is unknown; give value and limit:")
-        lines += [f"- {text}" for text in unknown[:40]]
-    if not margins:
-        lines = [f"{files} file(s) opened."]
-    if problems:
-        lines += ["Problems:"] + [f"- {p}" for p in problems[:40]]
-    else:
-        lines.append("No problems found.")
-    if margins:
-        lines.append("Is each margin wider than the error of your own calculation?")
-    return "\n".join(lines)

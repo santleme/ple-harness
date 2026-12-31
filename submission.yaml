@@ -6,4 +6,5 @@ install: >-
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   PYTHONDONTWRITEBYTECODE: "1"
-  VERIFY_ROUNDS: "1"
+  VERIFY_ROUNDS: "0"
+  VISION: "1"

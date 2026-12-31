@@ -3,8 +3,8 @@
 Holds numbers and fixed labels only: no task text, tool arguments, file names
 or model output ever reach it.
 
-Roles and phases: `worker/work`, `checker/review`, `worker/fix`, and in variants
-`worker/final-check` and `worker/delivery-check`. Inside a phase
+Roles and phases: `worker/work`, `worker/delivery`, `checker/review`, `worker/fix`,
+and in a variant `worker/final-check`. Inside a phase
 a model call is a `turn`, `notes` (written before the context is cleared) or
 `closing` (the answer asked for when time runs out).
 """
