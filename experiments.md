@@ -542,3 +542,149 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Não mudei**: "split a row that holds several". A revisão pedia o limiar de 3 valores, com base na 027 (0,300 para 0,243). Mas a 030 rodou com esse texto e foi de 0,286 para 0,844. O risco é o teto de linhas, e é ele que o texto novo trata.
 - **Conferido**: os testes novos falham no código anterior e passam neste; 96 de 96 no total. `kit check --cancel-test` passa com modelo simulado para Neon, Opus 5.5 e Helium, com 51 chamadas e nenhum 400.
 - **Não provado**: efeito na nota. Nenhum modelo rodou com esta versão.
+
+## 033: Sonnet 5.6 na `roof-deck-design` (protocolo escrito em 2027-01-01, antes da execução)
+
+- **Por que**: o Kaggle aceita `claude-sonnet-5-6`, e no placar oficial ele tem média de 0,509 a US$ 10,97 nos 7 harnesses, contra 0,493 a US$ 13,62 do Neon. Nunca rodou neste harness.
+- **Bloqueio para submeter**: o `kit check` público ainda recusa esse id. Esta execução só diz se vale insistir.
+- **Desenho**: 1 execução, esforço `high`, código do commit `877c2aa`, corretor de código. O modelo vem do `claude` CLI por uma ponte local, sem as ferramentas dele. Um filtro na ponte tira e-mail e nome de usuário do que o modelo escreve.
+- **Freio**: 92% da cota semanal do Claude ou 2 h.
+- **Comparação**: Neon na 030, 0,844 a US$ 8,40. Não é limpa: a 030 usou o código anterior à 032, e a ponte do Claude põe um aviso do CLI no contexto.
+- **Leitura fixada antes**
+  - Todas as *hard* creditadas: candidato; confirmar em uma tarefa elétrica e um memorando.
+  - Uma ou duas *hard* sem crédito: não decide.
+  - Três ou mais: o Neon fica, sem nova execução.
+
+**Resultado (2027-01-01, 02:09): 0,314. O Neon fica, sem nova execução do Sonnet nesta tarefa.**
+
+| | Antes da conferência | Final |
+|---|--:|--:|
+| Nota | 0,286 | 0,314 |
+| Linhas do registro | 83 | 150 |
+| *Hard* só de registro | H01, H05, H08, H15 | H05, H15 |
+| *Hard* de projeto | H12, H19 | H12, H19 |
+
+- **Por que falhou**: 4 *hard* sem crédito. Duas são do projeto: 28 células de zona dentro de uma abertura da cobertura (H12) e a demanda gravitacional da Z3 em 160,9 contra 144,7 (H19). A conferência corrigiu parte do registro e nenhum erro de projeto.
+- **Válida**: `done`, 50 chamadas, 0 erros, uma parada, conferência com 6 linhas na lista.
+- **Custo**: US$ 2,61 pelo CLI, a preço de tabela, contra 8,40 do Neon na 030. 50 chamadas contra 157. Um ponto da cota semanal do Claude.
+- **Não prova**: é uma execução. O Neon fez 0,271, 0,329 e 0,357 nesta tarefa antes do 0,844, então 0,314 cabe na variação dele. A regra diz para não insistir, não que o Sonnet seja pior.
+
+## 034: Sonnet 5.6 em memorando de mecânica (protocolo escrito em 2027-01-01 03:17, antes da execução)
+
+- **Por que**: a organização confirmou o Sonnet 5.6 na Etapa 2 (US$ 2 / 10 / 0,10). Mecânica é o maior grupo das ocultas (23 de 56), e ele não tem nota em memorando.
+- **Desenho**: `les-mesh-resolution`, Sonnet 5.6 `high`, 1 execução, código de `877c2aa`; só o modelo muda. Entrega antes e depois da conferência, 3 leituras do Opus 5.5 em cada. Ponte própria, separada da fila.
+- **Freio**: 92% da semana do Claude ou 95% da janela de 5 h. Início em 85% e 55%.
+- **Comparação**: Helium 0,524 (031, código quase igual) e Neon 0,622 (013, código antigo e resultados cortados).
+- **Leitura fixada antes, média das 3 leituras finais**
+  - 0,60 ou mais: o Sonnet vira o candidato principal, a confirmar com o Neon nas mesmas tarefas após 04/01.
+  - De 0,50 a 0,60: empate com os dois; decide o custo, e a comparação continua.
+  - Abaixo de 0,50: o Neon continua na frente.
+- **Limite**: a variação entre execuções já chegou a 15,4 pontos. Uma execução não fecha a escolha. O juiz é da mesma família do Sonnet, mas é o modelo oficial da competição.
+- **Primeira tentativa, sem nota (03:17 a 03:30)**: parada pelo freio de disco enquanto a imagem era refeita; o modelo não fez nenhuma chamada. A limpeza de cache de 31/12 tinha apagado as camadas, e o C: caiu de 77 para 62 GB. A segunda usa a imagem já pronta, com o mesmo hash do ambiente (`c7b29cfc9db3f534137a`).
+
+**Resultado (2027-01-01, 03:42): 0,537 antes e 0,634 depois da conferência, iguais nas 3 leituras. Pela leitura fixada, o Sonnet passa de 0,60.**
+
+- **Desvio do protocolo**: a execução não terminou em `done`. O freio de disco, que deixei a 0,5 GB do espaço livre, parou a conferência após 18 chamadas, quando o modelo olhava as páginas prontas. Os arquivos julgados são os recolhidos na parada; as duas versões usam a mensagem final de antes da conferência. A nota vale para os arquivos, não para uma execução completa.
+- **Custo**: US$ 1,23 até a parada, a preço fixado (46 chamadas). Neon: US$ 5,20 (013). Helium: US$ 2,41 (031).
+- **Conferência**: +0,098. Recuperou o critério 9 (onde registrar o fechamento). São 12 pares, 10 positivos e 2 nulos.
+- **O que falta**: critérios 4, 7, 11 e 12 (30 de 82 pontos). Três deles, 24 pontos, são a mesma coisa: o documento já resolve e o memorando passa a decisão à revisora, ou deixa em aberto.
+- **Quatro modelos, mesmo defeito**: os critérios 4 e 12 falham no GPT, no Neon, no Helium e no Sonnet. A `FINAL` já diz "What the documents settle is decided, without passing it on to someone", e isso não bastou.
+- **Contra os projetos**: o mesmo modelo abre o portão em 1 de 5 tarefas de projeto (036). A escolha do modelo final continua aberta.
+
+## 035: `seismic-diaphragm-shear` no Sonnet 5.6, execução da fila (2027-01-01, 02:54 a 03:23)
+
+- **Desenho**: 1 execução, código de `877c2aa`, esforço `high`, corretor de código. Feita para gerar artefato; não tinha leitura fixada antes.
+- **Resultado**: **0,271**, `mean_p` 0,676 e `G` fechado nos 7 itens.
+- **Registro**: 189 linhas, nenhuma errada, e só 60% das *hard* com crédito. Das 12 *hard* que faltam, 11 citam a cláusula certa sem o valor que o corretor espera; 1 não cita a cláusula. Refeito no corretor local. É o padrão da 015 (89 de 116).
+- **O que isso diz**: número de linhas não mede cobertura. Esta tarefa não tem teto de linhas, e a conferência final rodou.
+- **Projeto**: uma falha em 1 dos 7 itens (cisalhamento na zona Z7, 347 contra 333 plf).
+
+## 036: `wind-diaphragm-shear` no Sonnet 5.6, execução da fila (2027-01-01, 03:23 a 03:38)
+
+- **Desenho**: igual ao da 035. Sem leitura fixada antes.
+- **Resultado**: **0,267**, `mean_p` 0,667 e `G` fechado nos 7 itens.
+- **Projeto e cálculo**: G11, F9, F10 e F12 falham nos 7 itens; F6 em 4; F1, F5 e F7 em 1 cada. Aqui o registro não é a causa única: 88% das *hard* têm crédito e nenhuma linha está errada.
+- **Ressalva não verificada**: dois tópicos do Kaggle (772627 e 772200) relatam erro de sinal no corretor desta tarefa, na linha de parede E2. Não conferi se ele explica F9, F10 ou F12.
+- **Sonnet em projeto até aqui**: portão aberto em 1 de 5 tarefas (`lv-cable-sizing`).
+
+## 037: quadro de decisão e evidência na conferência de memorandos (protocolo escrito em 2027-01-01, antes da execução)
+
+**Hipótese**: um quadro em `/tmp`, com uma linha por questão e por conclusão (fonte, evidência, disposição, alcance, ação, dado faltante e a frase correspondente no documento), recupera critérios que a `FINAL` atual não recupera.
+
+**O que as falhas salvas dizem antes do teste** (4 memorandos com critérios, última versão de cada um):
+
+- Soma dos pontos perdidos: 206. Conclusão **não escrita**: cerca de 122 (59%). Conclusão escrita e **errada ou condicional**: cerca de 84 (41%), e dentro dela decisão resolvida que foi repassada ou deixada aberta: 16 (8%). A classificação é minha, pelas razões do juiz.
+- Na `les-mesh`, o Sonnet leu e citou a regra que resolve a questão, e mesmo assim escreveu "Only you can settle". O erro ali é de julgamento, não de registro.
+- A `FINAL` já pede causa, alcance, trabalho feito e planejado, e o que não é afetado. A `fire-test` perde justamente isso.
+
+**Desenho**: mesma conversa e mesmos arquivos gravados da 028 (`fire-solve-convergence`, GPT, esforço `high`), retomados no instante em que a conferência começa. Controle: a mensagem gravada, sem mudança. Tratamento: a mesma mensagem com o quadro no fim. 3 execuções independentes por braço, em paralelo, 1 leitura do Opus em cada. Compactação desligada nos dois braços, porque a 028 terminou a conferência em 150 mil tokens.
+
+**Limites**: testa o quadro na conferência, não antes da redação. Uma tarefa, um modelo que não pode ser submetido. Arquivos de `/tmp` da execução original não existem na retomada, igual nos dois braços.
+
+**Leitura fixada** (diferença entre as médias dos braços):
+
+| Resultado | Decisão |
+|---|---|
+| +0,05 ou mais, e as 3 do tratamento acima da média do controle | Repetir em outro memorando antes de mudar o harness |
+| Entre 0 e +0,05, ou braços misturados | Não muda o harness |
+| Abaixo de 0 | Hipótese refutada nesta forma |
+
+**Resultado (2027-01-01): controle 0,563, quadro 0,540 (−0,023). Hipótese refutada nesta forma. O harness não muda.**
+
+| Execução | 1 | 2 | 3 | Média | Desvio | Tempo médio | Saída média |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Controle | 0,581 | 0,558 | 0,550 | 0,563 | 0,016 | 394 s | 18,2 mil tokens |
+| Quadro | 0,496 | 0,558 | 0,566 | 0,540 | 0,038 | 521 s | 24,3 mil tokens |
+
+- **Válida**: as 6 responderam, o quadro foi escrito nas 3 do tratamento (16 a 32 mil bytes) e em nenhuma do controle. A diferença é menor que a variação entre execuções: não prova que o quadro piora, só que não há ganho à vista, a 32% mais tempo e 34% mais saída.
+- **10 critérios falharam nas 6 execuções** (13, 18, 19, 22, 23, 24, 30, 32, 33 e 35; 54 de 129 pontos). O quadro não recuperou nenhum deles.
+- **Por que não funcionou**: o quadro registra o que o modelo já concluiu. Três quadros deram a rugosidade do vento como "settled", embora a norma exija que ela venha do registro do local e ela só apareça numa anotação do log. O número de contornos da malha foi lido e não entrou em nenhum quadro. Nos dois casos o dado estava na conversa; faltou a pergunta.
+- **Causa provável, não testada**: o modelo aceita um valor ou uma cobertura sem conferir a origem que a norma exige e sem dizer o que o dado não cobre.
+- **Limites**: conferência, não redação; uma tarefa; GPT. O quadro antes da redação continua sem teste.
+- **Cota**: o Codex foi de 19% a 72% da janela e de 17% a 26% da semana nas 6 execuções.
+
+## 038: onde estamos contra as entradas públicas, e Opus 5.6 no nosso harness (2027-01-01; protocolo escrito antes da execução)
+
+**Medida sem cota**: 180 `artifacts/manifest.json` públicos com nota (148 distintos) e o placar oficial. As notas dos manifestos são declaradas pelos autores, com juízes diferentes.
+
+- **Nas nossas 13 tarefas**: média 0,591. Mediana pública nas mesmas: 0,237. Entre 74 entradas que têm as 13, 2 estão acima. Uma delas (0,730) traz um resolvedor por tarefa pública, o que não vale nas ocultas.
+- **A nossa média é otimista**: usa a melhor execução por tarefa e mistura 3 modelos. Na `roof-deck`, o Neon fez 0,271, 0,329, 0,357 e 0,844; com a média das quatro no lugar do 0,844, a nossa cai para 0,561. As entradas públicas de topo ficam entre 0,55 e 0,61 nas mesmas tarefas.
+- **Projeto trava todo mundo**: mediana do Neon público de 0,286 na `roof-deck`, 0,286 na `seismic` e 0,279 na `wind`. Abrir o portão com regularidade é o que separaria uma entrada das outras.
+- **Placar oculto, média dos 7 harnesses**: Opus 5.6 0,525, Sonnet 5.6 0,509, Neon 0,493, Opus 5.5 0,473, Helium 0,463. Em mecânica (23 tarefas): 0,476, 0,465, 0,444, 0,402 e 0,411.
+- **Ponto cego**: o Opus 5.6 lidera o placar, é elegível e nunca rodou aqui. 8 das 13 notas vêm do GPT, que não pode ser submetido.
+
+**Execução**: Opus 5.6, esforço `high`, mesmo código, pela ponte do `claude` CLI. Ordem: `les-mesh-resolution`, `roof-deck-design`, depois as outras que o Sonnet já tem (`heat`, `seismic`, `wind`, `lv-cable`).
+
+**Leitura fixada**: uma execução por tarefa varia 15,4 pontos, então 6 tarefas não separam dois modelos próximos. O placar (168 execuções por harness) pesa mais. O Opus 5.6 vira o modelo final se a média das 6 não ficar mais de 0,05 abaixo da do Sonnet nas mesmas 6 (0,457) e o custo médio ficar abaixo de US$ 10. Senão, decide-se entre Sonnet e Neon.
+
+## 039: o que o nosso harness faz de diferente, e se isso atrapalha (2027-01-01, sem cota)
+
+- **Mesmo modelo, contra entradas públicas** (notas declaradas pelos autores). Neon: `les-mesh` 0,622, mediana pública 0,427; `lv-cable` 0,833 contra 0,773; `roof-deck` 0,343 na mediana de 4 contra 0,286. Helium: `les-mesh` 0,524 contra 0,524; `roof-deck` 0,300 contra 0,264. Nenhum sinal de que o harness atrapalhe. Só 3 tarefas, quase todas com uma execução.
+- **Tempo**: o trabalho levou de 3 a 38 min, com limite de 40. Só uma execução chegou perto. O limite não cortou trabalho; o modelo para antes.
+- **Compactação aos 150 mil tokens**: acontece de 1 a 6 vezes em quase todo projeto. Duas entradas públicas fortes usam 480 mil e cerca de 1 milhão. A de 0,844 compactou 5 vezes, então não é causa única.
+- **Esforço**: usamos `high`. O padrão oficial é `xhigh` no Neon e `max` nos Claude. Nunca comparado aqui.
+- **`roof-deck`, 5 execuções**: 1 abriu o portão. As outras perderam de 4 a 7 das 21 famílias *hard*, quase sempre por registro; H19 (demanda informada diferente da recalculada) é erro de cálculo em 3 das 4.
+- **Valor perdido na compactação?** No Sonnet, as capacidades de 115,2 e 344,2 kip foram lidas, sumiram das notas, foram lidas de novo depois e mesmo assim não entraram no registro. A falha ali é de seleção, não de memória. Um caso, não prova geral.
+
+## 040: diagnóstico das perdas por componente (2027-01-01, sem cota, nada alterado no harness)
+
+- **Base**: melhor nota de cada uma das 13 tarefas de `writeup/figures.py`, média 0,591: 7 do GPT, 5 do Sonnet e 1 do Neon. Corrige a 038, que dizia 8 do GPT. Peso das ocultas: 30 memorandos e 26 projetos (inferência de `docs/plano-2027-01-05.md`). São tetos de perda, não ganhos previstos.
+
+| Componente | Perda média na amostra | Peso estimado nas ocultas |
+|---|--:|--:|
+| Memorando: conclusão ausente ou errada (5 tarefas) | 0,368 | 0,197 |
+| Projeto: portão `G` fechado (8 tarefas) | 0,30 | 0,14 |
+| Projeto: custo, com portão aberto | 0,09 | 0,04 |
+
+- **Memorandos pesam mais que o portão** nesta conta, ao contrário do `CLAUDE.md` e do writeup. A margem é pequena para a amostra.
+- **Portão**: fechado em toda execução com nota de `heat`, `eor`, `seismic` e `wind`. Na `eor-review-corrections` (0,380) o registro é perfeito, e um subtotal errado (F15) zera os 34 itens.
+- **Custo**: `foundation-strategy` (0,726) e `frame-extension-method` (0,778) têm `p` = 1 e `G` = 1; toda a perda é de custo. A saturação da otimização só foi medida na `roof-deck` e na `lv-cable`.
+- **Falta na 035**: D1, D2, D3 e D7 (*soft*, conferência de cálculo) falham nos 7 itens da `seismic`. Não é só registro.
+- **Conferência final**: +0,096 em 12 pares; +0,054 sem a 030.
+- **Pontos cegos**: `877c2aa` nunca rodou no Neon; nenhum código foi repetido no Neon; 15 das 29 tarefas sem nota; `high` nunca comparado com `xhigh` ou `max`; origem do erro em memorando rastreada só na `fire-test`.
+
+**Estado ao desligar a máquina (2027-01-01, 04:17)**
+
+- **Fila do GPT**: `data-hall-device-takeoff` estava em andamento, sem nota. Faltam `mv-conveyance-study`, `data-hall-mep-routing-offset`, `data-hall-mep-routing` e `data-center-site-model`.
+- **Fila do Opus 5.6 (038)**: agendada para 06:21, não começou. Ordem: `les-mesh-resolution`, `roof-deck-design`.
+- **Para retomar**: as filas não voltam sozinhas. A do GPT pula tarefa que já tem pasta: mover antes `../ple/runs/q-data-hall-device-takeoff` e `q-division-26-specifications` (parada pelo freio de disco, sem nota).

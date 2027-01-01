@@ -187,3 +187,16 @@ Mudar qualquer arquivo do harness (exceto README, LICENSE e CHANGELOG) depois da
 - Paper: https://arxiv.org/abs/2610.30537
 - Preços: https://cloud.google.com/model-garden/pricing e https://cloud.google.com/model-garden/partner-models/pricing
 - Kit: `../ple/README.md`, `../ple/docs/`, `../ple/kit/README.md`, `../ple/eval/README.md`
+
+## Atualização de 2027-01-01: respostas da organização
+
+Fontes: [FAQ oficial](https://www.kaggle.com/competitions/physical-engineerings-last-exam/discussion/771070) e [preços](https://www.kaggle.com/competitions/physical-engineerings-last-exam/discussion/761530), respostas de 21 e 30/12/2026. Onde divergirem do texto acima, valem estas.
+
+- **As 29 tarefas não são obrigatórias.** Tarefa ausente gera aviso e vale 0 localmente, mas não recusa a entrada se ao menos uma tiver artefato válido. Não criar saída falsa: omitir e declarar o limite de hardware no Writeup.
+- **Artefatos de outro modelo são aceitos**, com modelo gerador e juiz declarados. Edição pequena e tardia no harness não exige refazer as 29: declarar qual commit gerou quais artefatos.
+- **A reexecução do dev é checagem de integridade.** Diferença de nota em relação aos artefatos não penaliza, se a origem estiver explicada. A nota da Etapa 2 vem só das 56 ocultas × 3.
+- **14 modelos elegíveis.** Entraram Helium, Opus 5.6 (US$ 4 / 20 / 0,20) e Sonnet 5.6 (US$ 2 / 10 / 0,10 por milhão: entrada / saída / cache). O kit ainda vai receber os dois Claude; até lá, rodar o `kit check` com proxy próprio.
+- **Esforço explícito é respeitado.** Sem ele, o padrão é `xhigh` no Neon e no Helium e `max` nos Claude.
+- **Limite de 100 milhões de tokens por tarefa**, contando cache, além das 6 h.
+- **Proibido** servir modelo por túnel a partir de notebook do Kaggle, e usar a cota do Model Proxy para rodadas de dev.
+- **Assinatura pessoal é permitida** com treino e compartilhamento de dados desligados.

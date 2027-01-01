@@ -105,5 +105,50 @@ def architecture():
     save(fig, "architecture")
 
 
-for draw in (register, budget, losses, architecture):
+def score_cost():
+    # (US$ at list price, score), one point per scored run of this harness on a competition model
+    runs = {"Gemini 4 Neon": (BLUE, [(7.41, 0.329, "roof deck"), (6.16, 0.271, "roof deck"), (5.20, 0.622, "mesh memo"),
+                                     (8.39, 0.833, "cable sizing"), (8.40, 0.844, "roof deck")]),  # [023, 024, 013, 026, 030]
+            "Gemini Helium": (RED, [(4.63, 0.300, "roof deck"), (2.41, 0.524, "mesh memo")]),  # [027, 031]
+            "Claude Sonnet 5.6": (INK, [(2.61, 0.314, "roof deck")])}  # [033]
+    fig, ax = plt.subplots(figsize=(9, 4.2))
+    for name, (color, points) in runs.items():
+        ax.scatter([p[0] for p in points], [p[1] for p in points], s=90, color=color, label=name)
+        for x, y, task in points:
+            low = task == "cable sizing"
+            ax.text(x + (0 if low else 0.13), y - (0.065 if low else 0), task, fontsize=10, color=color,
+                    va="center", ha="center" if low else "left")
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0.2, 1)
+    ax.set_xlabel("Cost of the run (US$, list price)")
+    ax.set_ylabel("Score")
+    ax.set_title("Cost does not buy the gate: one run per point", loc="left", weight="bold")
+    ax.legend(frameon=False, loc="upper left")
+    save(fig, "score_cost")
+
+
+def dev_failures():
+    # one kept delivery per task [030, 028, 033 to 036 and the queue runs]; True: a design task with its gate closed
+    rows = [("Cable sizing", "Sonnet", 0.868, False), ("Roof deck", "Neon", 0.844, False), ("Landscape sheet", "GPT", 0.779, False),
+            ("Frame extension", "GPT", 0.778, False), ("Foundation strategy", "GPT", 0.726, False), ("Mesh memo", "Sonnet", 0.634, False),
+            ("Fire-test memo", "GPT", 0.615, False), ("Fire-solve memo", "GPT", 0.566, False), ("Engineer's estimate", "GPT", 0.565, False),
+            ("Heat rejection", "Sonnet", 0.386, True), ("Review corrections", "GPT", 0.380, False),
+            ("Seismic diaphragm", "Sonnet", 0.271, True), ("Wind diaphragm", "Sonnet", 0.267, True)]
+    fig, ax = plt.subplots(figsize=(9, 5.4))
+    for y, (_, _, kept, closed) in enumerate(rows):
+        ax.barh(y, kept, color=BLUE)
+        ax.barh(y, 1 - kept, left=kept, color=RED if closed else "#e4e7eb")
+        ax.text(kept - 0.01, y, f"{kept:.2f}", ha="right", va="center", color="white", fontsize=10)
+    for color, label in ((BLUE, "Kept"), ("#e4e7eb", "Lost: criteria or credits missed"), (RED, "Lost with the design gate closed")):
+        ax.barh(0, 0, color=color, label=label)
+    ax.set_yticks(range(len(rows)), [f"{t} ({m})" for t, m, _, _ in rows])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1)
+    ax.set_xlabel("Share of the task's score")
+    ax.set_title("Where the points go, 13 dev tasks", loc="left", weight="bold")
+    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.4, -0.13), ncol=3, fontsize=10)
+    save(fig, "dev_failures")
+
+
+for draw in (register, budget, losses, architecture, score_cost, dev_failures):
     draw()
