@@ -688,3 +688,11 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Fila do GPT**: `data-hall-device-takeoff` estava em andamento, sem nota. Faltam `mv-conveyance-study`, `data-hall-mep-routing-offset`, `data-hall-mep-routing` e `data-center-site-model`.
 - **Fila do Opus 5.6 (038)**: agendada para 06:21, não começou. Ordem: `les-mesh-resolution`, `roof-deck-design`.
 - **Para retomar**: as filas não voltam sozinhas. A do GPT pula tarefa que já tem pasta: mover antes `../ple/runs/q-data-hall-device-takeoff` e `q-division-26-specifications` (parada pelo freio de disco, sem nota).
+
+## 041: artefatos de 14 tarefas, writeup atualizado e modelo simulado refeito (2027-01-01, sem cota)
+
+- **Artefatos**: de 4 para 14 tarefas, importadas com `kit artifacts --from`. GPT 8, Sonnet 4, Neon 1 e Helium 1. Média com o Opus 5.5: 0,606 (a `solar` entra com 0,918, da 004; o manifesto traz 0,623, do juiz GPT). Com as 15 ausentes em zero: 0,293.
+- **Versão do harness**: 7 das 14 são anteriores ao `877c2aa`: `fire-solve`, `solar`, `roof-deck`, `les-mesh`, `fire-test`, `landscape` e `engineers-estimate`. O commit `56bda4a` citava só duas entre as dez que importou; eram três, com a `engineers-estimate`.
+- **Custo do Sonnet refeito** pelos tokens gravados, a US$ 2 / 10 / 0,10: `roof-deck` 2,04 (a 033 dizia 2,61, valor do CLI), `les-mesh` 1,23, `lv-cable` 2,22, `heat` 3,86, `seismic` 2,26 e `wind` 2,01. Não inclui acréscimo por escrita de cache, que somaria de 6% a 9%.
+- **Correções no writeup**: a execução de 0,844 foi a quarta do Neon na `roof-deck`, não a primeira real; a figura de falhas não mostrava o portão fechado da `eor-review-corrections`; a figura agora usa as entregas de `artifacts/`.
+- **Modelo simulado**: refeito fora do repositório, em `~/.cache/ple-codex-relay/sim/model.py`. Responde 400 a assinatura alterada, resultado de ferramenta sem par e esforço inválido.
