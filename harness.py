@@ -164,7 +164,8 @@ with the corrected value.
 table you applied again and compare. Each value it states has its own row, also \
 the ones that do not govern and the coefficients behind a result you took from a \
 table; split a row that holds several. No row gives a value its source does not state, or cites a superseded \
-document. If the task limits the rows, those that bind the design come first.
+document. If the task limits the rows, count them, stay within \
+the limit, and put those that bind the design first.
 
 Add nothing the files do not support, and leave alone what is already right. \
 Then answer again with the complete final summary; it replaces the earlier one \
@@ -496,19 +497,23 @@ class Toolbox:
             return False
 
     async def packed_rows(self) -> list[str]:
-        """Rows of a delivered requirements table that hold several values."""
-        rows: list[str] = []
+        """Rows of a delivered requirements table that hold several values, most first."""
+        rows: list[tuple[int, str]] = []
         try:
             found = await self.find_files()
-            for path in sorted(found[0])[:20] if found else []:
-                if path.lower().endswith((".csv", ".xlsx", ".zip")):
-                    data = await self.session.read_file(path)
-                    rows += await asyncio.to_thread(
-                        verify_delivery.packed_rows, path, data
-                    )
         except (taskbridge.TaskError, KeyError, ValueError):
-            pass  # what was read so far is still true
-        return list(dict.fromkeys(rows))[: verify_delivery.MAX_PACKED_ROWS]
+            found = None
+        new, named = found or (set(), set())
+        tables = [p for p in new if p.lower().endswith((".csv", ".xlsx", ".zip"))]
+        # the files the task names come first
+        for path in sorted(tables, key=lambda p: (p not in named, p))[:20]:
+            try:
+                data = await self.session.read_file(path)
+                rows += await asyncio.to_thread(verify_delivery.packed_rows, path, data)
+            except (taskbridge.TaskError, KeyError, ValueError):
+                await self.session.log("final check: a table could not be read")
+        rows.sort(key=lambda item: -item[0])
+        return list(dict.fromkeys(r for _, r in rows))[: verify_delivery.MAX_PACKED_ROWS]
 
     async def delivery_problems(self) -> list[str]:
         """What is wrong with the deliverables on disk, as far as code can tell."""

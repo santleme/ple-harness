@@ -495,6 +495,22 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
   - 4 ou 5, ou H11 ou H12 sem crédito: inconclusivo; a 029 fica.
 - **Não prova**: diferença de nota entre 0,271 e 0,357 está dentro do que já variou.
 
+**Resultado (2026-12-31, 22:30): 0,844. A 029 fica.**
+
+| | Antes da conferência | Final |
+|---|--:|--:|
+| Nota | 0,286 | **0,844** |
+| Linhas do registro (erradas) | 78 (1) | 148 (1) |
+| *Hard* creditadas no registro | 74% | **100%** |
+| Falhas só de registro | 7 (H04, H05, H07, H08, H11, H12, H19) | **0** |
+| `objective_raw` | 0,764 | 0,764 |
+
+- **Válida**: `done`, 0 cortes da ponte, uma parada, conferência com 16 linhas na lista. O corretor local repete as duas notas. Os arquivos do corretor não aparecem nos pedidos ao modelo.
+- **Por que funcionou**: o projeto já cumpria todas as *hard* antes da conferência, com a mesma função objetivo. Só o registro mudou, e isso abriu `G` pela primeira vez nesta tarefa. S07 continua falhando.
+- **Custo**: US$ 8,40, **acima** dos 6,4 a 6,7 previstos e dos 7,41 da 023. O trabalho custou 6,74 e a conferência 1,66. A parada não deu a economia esperada. Cota: 6 a 7 pontos da semana.
+- **Risco**: 148 linhas, a 2 do teto de 150 que o corretor lê. Passar do teto derruba a nota (029).
+- **Não prova**: é uma execução. A lista de linhas e o resto da conferência agiram juntos, então não se sabe quanto coube a cada um. Uma falha *hard* a mais levaria a nota para perto de 0,37.
+
 ## 031: Helium em memorando (protocolo escrito em 2026-12-31, antes da execução)
 
 - **Por que**: 30 das 56 ocultas são memorandos (inferência) e o Helium não tem nota em nenhum.
@@ -505,3 +521,24 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
   - 0,53 ou mais: o Helium vira candidato, a confirmar em mais 2 ou 3 tarefas.
   - De 0,40 a 0,53: não decide; o Neon fica.
   - Abaixo de 0,40: o Neon fica.
+
+**Resultado (2026-12-31, 22:48): 0,524 antes e 0,524 depois. Não decide; o Neon fica.**
+
+- **Leituras**: as seis dão 0,524, com os mesmos critérios aprovados. São seis avaliações diferentes, não uma repetida: os textos do juiz diferem.
+- **Conferência**: mudou o documento e nenhum critério (+0,000). Custou US$ 0,86 de 2,41 (36%).
+- **Comparação**: o Neon fez 0,524 antes e 0,622 depois, com código mais antigo. As duas primeiras entregas empatam; a diferença veio da conferência.
+- **Custo**: US$ 2,41, 0 cortes da ponte. Cota: cerca de 2 pontos da semana.
+- **Desvio do protocolo**: o piso de 6 pontos foi liberado para 3 durante a execução da 030, mas não fez diferença: restavam 8.
+- **Soma dos pares da conferência**: 10 pares, média de +0,102. Sem a 030, 9 pares e +0,051.
+
+## 032: correções do code review da 029 (2026-12-31, sem cota, sem nota de modelo)
+
+- **Por que**: a revisão do commit `51fb528` apontou 7 problemas na lista de linhas e na parada.
+- **Mudança**
+  - `packed_rows` ignora tabelas com coluna `parameter`. Na `lv-cable-sizing`, a conferência podia mandar dividir uma tabela de cálculo que deve ter uma linha por parâmetro.
+  - Só tabelas contam no limite de 20 arquivos, e as que a tarefa nomeia vêm primeiro. Um arquivo ilegível não esconde os seguintes. As linhas com mais valores vêm primeiro, somando todas as tabelas.
+  - `is_package`: se falta entregar um documento para leitor (`.docx`, `.doc`, `.pptx`), o trabalho não é cortado, mesmo com planilha junto.
+  - `FINAL`: contar as linhas e ficar dentro do teto da tarefa.
+- **Não mudei**: "split a row that holds several". A revisão pedia o limiar de 3 valores, com base na 027 (0,300 para 0,243). Mas a 030 rodou com esse texto e foi de 0,286 para 0,844. O risco é o teto de linhas, e é ele que o texto novo trata.
+- **Conferido**: os testes novos falham no código anterior e passam neste; 96 de 96 no total. `kit check --cancel-test` passa com modelo simulado para Neon, Opus 5.5 e Helium, com 51 chamadas e nenhum 400.
+- **Não provado**: efeito na nota. Nenhum modelo rodou com esta versão.

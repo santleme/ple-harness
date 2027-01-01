@@ -1,0 +1,7 @@
+[Download the Word validation memo](sandbox:/app/files/output/CFDME-2025-041_E119_validation_memo_revA.docx). It supplies the Section 7 finding and includes a paragraph to send Bianca.
+
+**Do not describe the companion run as validated.** It represents the certified rev C assembly, and the stub’s **131 min** prediction stands. The single-point criterion governs in both records: **118 min** in the test and **131 min** in the run. The **+13 min** overprediction exceeds both the **11.8 min** acceptance limit and the **±9 min** validation uncertainty. The largest prediction that would have met the primary criterion was **129.8 min**.
+
+The two criteria are **45 min** apart in both records, but the governing point is about **85 °C** above the nine-point mean in the test versus **91.2 °C** in the run. The model reproduces the order and spacing of the crossings, but reaches both late. Rework belongs in the thermal model, not the test reference; no companion rework is documented as started.
+
+Bianca’s **129 min** figure is not admissible. Ironwood’s **1-hour ASTM E119 rating** remains in force, and the comparison does not support a wildfire survival or superiority claim. **Checklist Item 6 alone** can close once Section 7 incorporates the finding. The other open items, client release, and the seal remain on hold.

@@ -32,6 +32,7 @@ MAX_ARCHIVE_MEMBERS = 10_000
 MAX_COMPRESSION_RATIO = 1_000
 MIN_BOMB_MEMBER_BYTES = 1_000_000
 PROSE = ("docx", "pdf", "md", "txt", "html")
+FOR_READERS = (".docx", ".doc", ".pptx")  # written for a person, whatever comes with it
 MAX_PACKED_ROWS = 20
 CELL_ERRORS = re.compile(rb'<c [^>]*t="e"[^>]*>.*?<v>([^<]*)</v>', re.S)
 
@@ -42,8 +43,11 @@ def named_files(task: str) -> set[str]:
 
 
 def is_package(names: set[str]) -> bool:
-    """Whether these files are data or drawings, and not only a written document."""
-    return any(not n.lower().endswith(PROSE) for n in names)
+    """Whether these files are data or drawings, with no document for a reader."""
+    lower = [n.lower() for n in names]
+    return any(not n.endswith(PROSE) for n in lower) and not any(
+        n.endswith(FOR_READERS) for n in lower
+    )
 
 
 def find_command(mark: str, names: set[str], workdir: str) -> str:
@@ -168,13 +172,14 @@ def _archive(name: str, data: bytes, suffix: str, depth: int) -> list[str]:
     return problems
 
 
-def packed_rows(name: str, data: bytes) -> list[str]:
+def packed_rows(name: str, data: bytes) -> list[tuple[int, str]]:
     """Rows of a table of sourced requirements that state three or more values at once.
 
-    Such a table is known by its header: a `clause` and a `value` column.
+    Each comes with its number of values. Such a table is known by its header: a
+    `clause` and a `value` column. One with a `parameter` column is a calculation,
+    which keeps one row per parameter.
     """
     suffix = posixpath.splitext(name)[1].lower()
-    found: list[str] = []
     packed: list[tuple[int, str]] = []
     try:
         if suffix == ".csv":
@@ -186,8 +191,8 @@ def packed_rows(name: str, data: bytes) -> list[str]:
                 for info in archive.infolist():
                     if info.filename.lower().endswith((".csv", ".xlsx")):
                         if info.file_size <= 10_000_000 and not _unsafe_member(info):
-                            found += packed_rows(info.filename, archive.read(info))
-            return found[:MAX_PACKED_ROWS]
+                            packed += packed_rows(info.filename, archive.read(info))
+            return packed
         else:
             return []
     except (
@@ -201,6 +206,8 @@ def packed_rows(name: str, data: bytes) -> list[str]:
             if head is None:
                 columns = [c.strip().lower() for c in row]
                 if "clause" in columns and "value" in columns:
+                    if "parameter" in columns:
+                        break
                     head = columns
                 continue
             cells = dict(zip(head, row))
@@ -209,8 +216,7 @@ def packed_rows(name: str, data: bytes) -> list[str]:
             count = sum(bool(re.search(r"(?<![A-Za-z0-9])\d", p)) for p in parts)
             if count > 2:
                 packed.append((count, f"{cells.get('clause', '')}: {value}"[:200]))
-    packed.sort(key=lambda item: -item[0])
-    return [row for _, row in packed[:MAX_PACKED_ROWS]]
+    return packed
 
 
 def _sheets(data: bytes) -> list[list[list[str]]]:

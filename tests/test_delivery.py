@@ -503,6 +503,16 @@ class StopOnDelivery(unittest.TestCase):
         )
         self.assertFalse(any("Stop working now" in str(p) for p in prompts))
 
+    def test_a_document_for_a_reader_is_not_a_package(self):
+        for names, package in (
+            ({"o.zip", "design_basis.md"}, True),
+            ({"plan.dxf", "calculations.pdf"}, True),
+            ({"memo.docx", "calc.xlsx"}, False),
+            ({"Slides.PPTX"}, False),
+            ({"memo.md"}, False),
+        ):
+            self.assertEqual(verify_delivery.is_package(names), package, names)
+
     def test_a_written_document_does_not_end_it(self):
         _, prompts, _ = run(
             "Write memo.md from load.csv.",
@@ -540,11 +550,54 @@ class PackedRows(unittest.TestCase):
 
     def test_only_a_row_with_several_values(self):
         rows = verify_delivery.packed_rows("r.csv", self.TABLE.encode())
-        self.assertEqual(rows, ["1.2: max 2 sizes; 3 types; 9 m"])
+        self.assertEqual(rows, [(3, "1.2: max 2 sizes; 3 types; 9 m")])
 
     def test_other_tables_are_left_alone(self):
         table = self.TABLE.replace("clause", "tag").encode()
         self.assertEqual(verify_delivery.packed_rows("r.csv", table), [])
+
+    def test_a_calculation_table_is_left_alone(self):
+        table = self.TABLE.replace("document", "parameter").encode()
+        self.assertEqual(verify_delivery.packed_rows("r.csv", table), [])
+
+    def final_prompt(self, task, make):
+        self.addCleanup(setattr, harness, "FINAL_CHECK", harness.FINAL_CHECK)
+        harness.FINAL_CHECK = True
+        _, prompts, _ = run(task, [bash(make), say("One."), say("Two.")])
+        return str(prompts[2])
+
+    def test_other_files_do_not_crowd_out_the_table(self):
+        prompt = self.final_prompt(
+            "Write r.csv.",
+            "mkdir a; for i in $(seq 30); do echo '{}' > a/$i.json; echo 1 > a/$i.csv; "
+            f"done; cat > r.csv <<'EOF'\n{self.TABLE}EOF",
+        )
+        self.assertIn("max 2 sizes; 3 types; 9 m", prompt)
+
+    def test_a_table_that_cannot_be_read_does_not_hide_the_next(self):
+        read = Session.read_file
+
+        async def refuse(session, path):
+            if path.endswith("a.csv"):
+                raise taskbridge.TaskError("too large")
+            return await read(session, path)
+
+        self.addCleanup(setattr, Session, "read_file", read)
+        Session.read_file = refuse
+        prompt = self.final_prompt(
+            "Write a.csv and r.csv.",
+            f"echo 1 > a.csv; cat > r.csv <<'EOF'\n{self.TABLE}EOF",
+        )
+        self.assertIn("max 2 sizes; 3 types; 9 m", prompt)
+
+    def test_the_fullest_rows_of_all_tables_come_first(self):
+        many = "clause,value\n" + "".join(f"{i},1; 2; 3\n" for i in range(25))
+        prompt = self.final_prompt(
+            "Write a.csv and b.csv.",
+            f"cat > a.csv <<'EOF'\n{many}EOF\n"
+            "printf 'clause,value\\n10.2,1; 2; 3; 4; 5\\n' > b.csv",
+        )
+        self.assertIn("- 10.2: 1; 2; 3; 4; 5", prompt)
 
     def test_in_a_workbook_with_a_gap_inside_a_zip(self):
         space = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
@@ -562,7 +615,7 @@ class PackedRows(unittest.TestCase):
         with zipfile.ZipFile(outer, "w") as z:
             z.writestr("p/r.xlsx", book.getvalue())
         rows = verify_delivery.packed_rows("o.zip", outer.getvalue())
-        self.assertEqual(rows, ["7: 2 m; 3 m; 4 m"])
+        self.assertEqual(rows, [(3, "7: 2 m; 3 m; 4 m")])
 
     def test_a_broken_file_gives_none(self):
         for name in ("r.xlsx", "r.zip", "r.csv"):

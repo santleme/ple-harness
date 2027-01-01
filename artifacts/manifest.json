@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2027-01-01T01:50:07Z",
+  "harness": {
+    "name": "ple-codex",
+    "model_api": "openai-compatible/gpt-6.2-sol",
+    "tree": null,
+    "files": null,
+    "commit": null,
+    "dirty": false
+  },
+  "tasks": {
+    "roof-deck-design": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "shot-neon-roof--r1",
+      "trial": "roof-deck-design__2YZnEuC",
+      "ended": "ok",
+      "reward": 0.844359,
+      "tree": "3119caeb96c506aad4a422f5409e576bb361e7477537d650aa21719d0c98f7c8",
+      "files": {
+        "filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip": "2c0907c6575614a01093f5aa408adc3f69cbd906"
+      },
+      "final_message": "b4e93de917b1cc8cdb1ffb0a1f12f75a3c66ff21",
+      "deleted": [],
+      "skipped": []
+    },
+    "les-mesh-resolution": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "shot-helium-les--r1",
+      "trial": "les-mesh-resolution__zB6ke7D",
+      "ended": "ok",
+      "reward": 0.52439,
+      "tree": null,
+      "files": {
+        "filesystem/CFDME-2025-041_resolution_note_revA.docx": "a6b7d1a18a8f90ab50e4c92bf249a8b3141f1137"
+      },
+      "final_message": "8d49502c823b2456089dd6960bc9f835d15ab472",
+      "deleted": [],
+      "skipped": []
+    },
+    "fire-test-validation-memo": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "q-fire-test-validation-memo",
+      "trial": "fire-test-validation-memo__ycNSVTr",
+      "ended": "ok; graded again from its deliverables",
+      "reward": 0.615385,
+      "tree": null,
+      "files": {
+        "app/files/output/CFDME-2025-041_E119_validation_memo_revA.docx": "f9a7979398fb12740bcb4df483a97cbd02804c19"
+      },
+      "final_message": "c6b4e274f14846dc2dccf356af745261107937c3",
+      "deleted": [],
+      "skipped": []
+    },
+    "landscape-sheet-revision": {
+      "run": "q-landscape-sheet-revision",
+      "trial": "landscape-sheet-revision__zBE4FV7",
+      "ended": "ok",
+      "reward": 0.779221,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/output/DSR_Ph3_Resubmittal_Memo.pdf": "71ffd2347b577f503284fa5333f164ece32fc411"
+      },
+      "final_message": "41d21ce25761ec5fa190a98abab40af9a2970dc9",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}
