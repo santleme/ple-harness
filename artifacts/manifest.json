@@ -1,9 +1,9 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2027-01-01T01:50:07Z",
+  "created": "2027-01-01T15:13:42Z",
   "harness": {
-    "name": "ple-codex",
+    "name": "ple-harness-codex",
     "model_api": "openai-compatible/gpt-6.2-sol",
     "tree": null,
     "files": null,
@@ -54,16 +54,156 @@
       "skipped": []
     },
     "landscape-sheet-revision": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "q-landscape-sheet-revision",
       "trial": "landscape-sheet-revision__zBE4FV7",
       "ended": "ok",
       "reward": 0.779221,
       "tree": null,
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "app/files/output/DSR_Ph3_Resubmittal_Memo.pdf": "71ffd2347b577f503284fa5333f164ece32fc411"
       },
       "final_message": "41d21ce25761ec5fa190a98abab40af9a2970dc9",
+      "deleted": [],
+      "skipped": []
+    },
+    "engineers-estimate-check": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "q-engineers-estimate-check",
+      "trial": "engineers-estimate-check__gHvVBX2",
+      "ended": "ok",
+      "reward": 0.565217,
+      "tree": null,
+      "files": {
+        "filesystem/Correspondence/Client/Memo_to_Callaway_2026-10-31.docx": "21fefed5d4afc9aca82817413fc94c9cb9251a6f"
+      },
+      "final_message": "fcaacab0c62fb6c76541b1c7a72559b6a70b6a98",
+      "deleted": [],
+      "skipped": []
+    },
+    "eor-review-corrections": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "q-eor-review-corrections",
+      "trial": "eor-review-corrections__z82AM6k",
+      "ended": "ok",
+      "reward": 0.379608,
+      "tree": null,
+      "files": {
+        "filesystem/dc_structural__eor_revision__blind/output/submission.zip": "75823ac4caa9b98f8af76124d443a7396f3eacdc"
+      },
+      "final_message": "d2fc55e5b786789ad18ff84ad08afc0cfb48ce95",
+      "deleted": [],
+      "skipped": []
+    },
+    "foundation-strategy": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "q-foundation-strategy",
+      "trial": "foundation-strategy__MPSyEHH",
+      "ended": "ok",
+      "reward": 0.725843,
+      "tree": null,
+      "files": {
+        "filesystem/dc_structural__foundation_strategy__blind/output/submission.zip": "ba796872b90c993fe8476959f5ab641dcb34d88f"
+      },
+      "final_message": "b17739f24c330f4dd221d9b983d411a3024bb0fe",
+      "deleted": [],
+      "skipped": []
+    },
+    "frame-extension-method": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "q-frame-extension-method",
+      "trial": "frame-extension-method__AhyiBcd",
+      "ended": "ok",
+      "reward": 0.7784,
+      "tree": null,
+      "files": {
+        "filesystem/field_eng__constructability_4d__blind/output/submission.zip": "4ebccbdb68fd1aee6bea79185fc3b3b1f3173583"
+      },
+      "final_message": "412091950713f26f79944fb2de2f0a726effe618",
+      "deleted": [],
+      "skipped": []
+    },
+    "heat-rejection-life-cycle-cost": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "q-heat-rejection-life-cycle-cost",
+      "trial": "heat-rejection-life-cycle-cost__2xzJpev",
+      "ended": "ok",
+      "reward": 0.385714,
+      "tree": null,
+      "files": {
+        "filesystem/final_batch4__mechanical_task3_ct_heat_lcc__blind/output/submission.zip": "59cf0612157caa9546450558e1dcc0f948e1d608"
+      },
+      "final_message": "5054d8df5abcf4d9b34d079a8f1c0a14bcb975ba",
+      "deleted": [],
+      "skipped": []
+    },
+    "lv-cable-sizing": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "q-lv-cable-sizing",
+      "trial": "lv-cable-sizing__YsZZgvy",
+      "ended": "ok",
+      "reward": 0.867682,
+      "tree": null,
+      "files": {
+        "filesystem/electrical__lv_cable_sizing__blind/output/submission.zip": "765da136f254422bbd423efea7c501f783810b37"
+      },
+      "final_message": "6589d7eada48871161761b0e8f74d65bbf125607",
+      "deleted": [],
+      "skipped": []
+    },
+    "seismic-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "q-seismic-diaphragm-shear",
+      "trial": "seismic-diaphragm-shear__G3ZSrLk",
+      "ended": "ok",
+      "reward": 0.270588,
+      "tree": null,
+      "files": {
+        "filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip": "d6b29f9aba6af5351ab9c540d7e111c289ec1588"
+      },
+      "final_message": "b52a2814efee7d045814682058d0ad2af1fd3c1b",
+      "deleted": [],
+      "skipped": []
+    },
+    "wind-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "q-wind-diaphragm-shear",
+      "trial": "wind-diaphragm-shear__zyoWJkh",
+      "ended": "ok",
+      "reward": 0.266667,
+      "tree": null,
+      "files": {
+        "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "71cd1c330de04f224c4e12dc77c65a3aa7e1b464"
+      },
+      "final_message": "e2acf4659e52d63bbcbedb0bee63e0d63c353453",
+      "deleted": [],
+      "skipped": []
+    },
+    "fire-solve-convergence": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "codex-fire-solve--r2",
+      "trial": "fire-solve-convergence__iqtZBtB",
+      "ended": "ok",
+      "reward": 0.565891,
+      "tree": null,
+      "files": {
+        "filesystem/CFDME-2025-041_transient_solve_disposition_revA.docx": "a37ecf79f0228918a9e06dfa92feb5689d685f65"
+      },
+      "final_message": "c558be4bf90c67d440b78403873164f270952b7f",
+      "deleted": [],
+      "skipped": []
+    },
+    "solar-supplemental-review": {
+      "run": "baseline002-solar",
+      "trial": "solar-supplemental-review__4qrta2x",
+      "ended": "ok",
+      "reward": 0.623377,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/exports/Bramwick_Commons_Screen_Memo.docx": "be32a3743c483530167c036043df305aaa7c4377"
+      },
+      "final_message": "8ea60ae54c0938a027c22013a238b840d9afcaf2",
       "deleted": [],
       "skipped": []
     }
