@@ -15,6 +15,7 @@ import shlex
 import stat
 import zipfile
 import zlib
+from xml.etree import ElementTree
 
 SUFFIXES = (
     "zip docx xlsx xlsm pptx pdf csv json md txt html xml yaml yml py ifc dxf step"
@@ -30,12 +31,19 @@ MAX_UNPACKED_BYTES = 200_000_000
 MAX_ARCHIVE_MEMBERS = 10_000
 MAX_COMPRESSION_RATIO = 1_000
 MIN_BOMB_MEMBER_BYTES = 1_000_000
+PROSE = ("docx", "pdf", "md", "txt", "html")
+MAX_PACKED_ROWS = 20
 CELL_ERRORS = re.compile(rb'<c [^>]*t="e"[^>]*>.*?<v>([^<]*)</v>', re.S)
 
 
 def named_files(task: str) -> set[str]:
     """The base names of the files a task's text mentions."""
     return {posixpath.basename(m) for m in NAMED.findall(task)}
+
+
+def is_package(names: set[str]) -> bool:
+    """Whether these files are data or drawings, and not only a written document."""
+    return any(not n.lower().endswith(PROSE) for n in names)
 
 
 def find_command(mark: str, names: set[str], workdir: str) -> str:
@@ -158,3 +166,86 @@ def _archive(name: str, data: bytes, suffix: str, depth: int) -> list[str]:
                         sheet = posixpath.basename(info.filename)
                         problems.append(f"{name}: {len(found)} error cell(s) in {sheet} ({kinds})")
     return problems
+
+
+def packed_rows(name: str, data: bytes) -> list[str]:
+    """Rows of a table of sourced requirements that state three or more values at once.
+
+    Such a table is known by its header: a `clause` and a `value` column.
+    """
+    suffix = posixpath.splitext(name)[1].lower()
+    found: list[str] = []
+    packed: list[tuple[int, str]] = []
+    try:
+        if suffix == ".csv":
+            tables = [list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))]
+        elif suffix == ".xlsx":
+            tables = _sheets(data)
+        elif suffix == ".zip":
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                for info in archive.infolist():
+                    if info.filename.lower().endswith((".csv", ".xlsx")):
+                        if info.file_size <= 10_000_000 and not _unsafe_member(info):
+                            found += packed_rows(info.filename, archive.read(info))
+            return found[:MAX_PACKED_ROWS]
+        else:
+            return []
+    except (
+        ValueError, csv.Error, zipfile.BadZipFile, RuntimeError, EOFError, OSError,
+        zlib.error, NotImplementedError, KeyError, IndexError, ElementTree.ParseError,
+    ):
+        return []  # `inspect` reports a file that does not open
+    for table in tables:
+        head, columns = None, []
+        for row in table:
+            if head is None:
+                columns = [c.strip().lower() for c in row]
+                if "clause" in columns and "value" in columns:
+                    head = columns
+                continue
+            cells = dict(zip(head, row))
+            value = cells.get("value", "")
+            parts = re.split(r";\s*|,\s+", value)
+            count = sum(bool(re.search(r"(?<![A-Za-z0-9])\d", p)) for p in parts)
+            if count > 2:
+                packed.append((count, f"{cells.get('clause', '')}: {value}"[:200]))
+    packed.sort(key=lambda item: -item[0])
+    return [row for _, row in packed[:MAX_PACKED_ROWS]]
+
+
+def _sheets(data: bytes) -> list[list[list[str]]]:
+    """The text of every sheet of a workbook, by row."""
+    def text(node: ElementTree.Element) -> str:
+        return "".join(t.text or "" for t in node.iter() if t.tag.endswith("}t"))
+
+    sheets = []
+    with zipfile.ZipFile(io.BytesIO(data)) as book:
+        names = book.namelist()
+        if sum(i.file_size for i in book.infolist()) > MAX_UNPACKED_BYTES // 4:
+            return []
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            root = ElementTree.fromstring(book.read("xl/sharedStrings.xml"))
+            shared = [text(item) for item in root]
+        for name in names:
+            if not re.fullmatch(r"xl/worksheets/[^/]+\.xml", name):
+                continue
+            rows = []
+            for row in ElementTree.fromstring(book.read(name)).iter():
+                if not row.tag.endswith("}row"):
+                    continue
+                cells: list[str] = []
+                for cell in row:
+                    letters = re.match(r"[A-Z]+", cell.get("r", ""))
+                    if letters:  # empty cells may be left out of the file
+                        at = 0
+                        for letter in letters[0]:
+                            at = at * 26 + ord(letter) - 64
+                        cells += [""] * (min(at, 1000) - 1 - len(cells))
+                    value = next((v.text or "" for v in cell if v.tag.endswith("}v")), "")
+                    if cell.get("t") == "s":
+                        value = shared[int(value)]
+                    cells.append(value or text(cell))
+                rows.append(cells)
+            sheets.append(rows)
+    return sheets

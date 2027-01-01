@@ -115,8 +115,8 @@ Leaderboard oficial, 56 tarefas ocultas, custo por tarefa. Fronteira considerand
 | Gemini 4 Neon (hermes) | 0,525 | 18,13 | 76 min |
 
 - **Opus 5.5 fica fora da fronteira em todos os 7 harnesses.** O melhor score é 0,486 a US$ 14,87 e o mais barato custa US$ 12,87; o Neon no claude-code (0,519 a US$ 10,71) domina todos. Ele serve bem como segundo modelo do Writeup; submetê-lo exige que o nosso harness inverta essa relação.
-- **Gemini Helium** chega perto do Neon por cerca de um terço do custo, mas a elegibilidade precisa de confirmação (seção 7).
-- Se o Helium não valer, entram na fronteira o Hydrogen (claude-code, 0,430 a US$ 4,79) e o Carbon (agy, 0,468 a US$ 7,16).
+- **Gemini Helium** chega perto do Neon por cerca de um terço do custo, e é elegível desde a atualização do Kaggle (seção 7).
+- Sem o Helium, entrariam na fronteira o Hydrogen (claude-code, 0,430 a US$ 4,79) e o Carbon (agy, 0,468 a US$ 7,16).
 - O harness desloca o score do Neon em 0,075, entre 0,450 e 0,525. Codex e OpenHands gastam quase o dobro sem ganho.
 - A fronteira real será formada pelos finalistas, não por esta tabela.
 
@@ -138,7 +138,9 @@ Preços globais por 1M de tokens (o leaderboard pode ter usado preços anteriore
 
 | Tema | O que dizem | Conduta |
 |---|---|---|
-| Lista de modelos | Site e `AGENTS.md`: 8, sem Neon. Kaggle: tabela com 11, inclui Neon e exclui Helium (e um trecho ainda diz 8). `../ple`: 12, inclui Helium | Neon e Opus são seguros. Para Helium, perguntar a ple-bench@google.com ou no fórum |
+| Lista de modelos (Kaggle relido em 2026-12-31) | Kaggle: 14, agora com Helium, Opus 5.6 e Sonnet 5.6 (um trecho ainda diz 11). Site e `AGENTS.md`: 8. `../ple` local: 12, sem Opus 5.6 e Sonnet 5.6 | Helium é elegível. Para os Claude 5.6, atualizar o `../ple` antes de testar |
+| Modelos por submissão | Kaggle: "single target `model_api`". `docs/models.md` do kit: a chave só vale para o modelo declarado, e os outros recebem 403 | Um modelo só. Rotear tarefas entre modelos não funciona |
+| Juiz local | Kaggle: aceita juiz open-weight ou próprio, desde que o Writeup diga qual; os organizadores corrigem `artifacts/` de novo com o juiz oficial. Kit: outros modelos "only approximate" o Opus 5.5 | Julgar com Opus 5.5. Outro juiz só com calibração contra ele |
 | `harness.py` | Exigido nos requisitos do Kaggle; ausente no layout do kit | Ter `serve.py` e `harness.py` |
 | Esforço máximo | `AGENTS.md`: `high` para Gemini. `docs/models.md`: `xhigh` para Neon, Hydrogen e Helium | Enviar o esforço explicitamente |
 | Submissão | O site mostra login, mas o registro direto está fechado | Submeter só pelo Kaggle |

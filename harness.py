@@ -170,6 +170,14 @@ Add nothing the files do not support, and leave alone what is already right. \
 Then answer again with the complete final summary; it replaces the earlier one \
 and must not mention this check."""
 
+PACKED = """
+
+These rows of your list of requirements were found to state several values at \
+once. Where they are separate limits, give each its own row with the same \
+document and clause, and drop any number that the clause itself does not state. \
+If the task caps the number of rows, stay under it:
+{rows}"""
+
 NOTES = """\
 This conversation is about to be cleared to save context. Write the notes you \
 need to continue without it: what you found in the files, every file you created \
@@ -286,6 +294,7 @@ class Toolbox:
         self.meter = meter
         self.images: list[llm.Image] = []  # shown by the call that is running
         self.given: set[str] | None = None  # named files there at the start
+        self.package = False  # it asks for data or drawings, and may stop early
 
     async def connect(self) -> None:
         servers: dict[str, list[str]] = {}
@@ -455,6 +464,10 @@ class Toolbox:
         if STOP_ON_DELIVERY:
             found = await self.find_files()
             self.given = found[1] if found else None
+            if found:
+                named = verify_delivery.named_files(self.session.instruction)
+                given = {posixpath.basename(p) for p in found[1]}
+                self.package = verify_delivery.is_package(named - given)
 
     async def find_files(self) -> tuple[set[str], set[str]] | None:
         """(new documents, files the task names) on disk; None if unknown."""
@@ -481,6 +494,21 @@ class Toolbox:
             return not await self.delivery_problems()
         except (taskbridge.TaskError, KeyError, ValueError):
             return False
+
+    async def packed_rows(self) -> list[str]:
+        """Rows of a delivered requirements table that hold several values."""
+        rows: list[str] = []
+        try:
+            found = await self.find_files()
+            for path in sorted(found[0])[:20] if found else []:
+                if path.lower().endswith((".csv", ".xlsx", ".zip")):
+                    data = await self.session.read_file(path)
+                    rows += await asyncio.to_thread(
+                        verify_delivery.packed_rows, path, data
+                    )
+        except (taskbridge.TaskError, KeyError, ValueError):
+            pass  # what was read so far is still true
+        return list(dict.fromkeys(rows))[: verify_delivery.MAX_PACKED_ROWS]
 
     async def delivery_problems(self) -> list[str]:
         """What is wrong with the deliverables on disk, as far as code can tell."""
@@ -860,7 +888,7 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
             workdir=session.workdir,
             mcp=box.mcp_prompt,
             minutes=int(work // 60),
-            when=ONCE if STOP_ON_DELIVERY else IMPROVE,
+            when=ONCE if box.package else IMPROVE,
         ),
         READ_TOOLS
         + [VISION_TOOL] * VISION
@@ -870,7 +898,7 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
         public=True,
         meter=meter,
     )
-    worker.stops = STOP_ON_DELIVERY
+    worker.stops = box.package
     meter.phase("worker/work")
     worker.allow(work + floor)
     answer = await worker.run(floor)
@@ -878,6 +906,10 @@ async def solve(session: taskbridge.Session, meter: telemetry.Telemetry) -> str:
     if FINAL_CHECK and worker.left() - floor >= 120:
         meter.phase("worker/final-check")
         again = FINAL.format(task=session.instruction)
+        packed = await box.packed_rows()
+        await session.log(f"final check: {len(packed)} row(s) with several values")
+        if packed:
+            again += PACKED.format(rows="\n".join(f"- {r}" for r in packed))
         answer = await ask_again(worker, again, floor) or answer
     meter.phase("worker/delivery")
     answer = await settle_delivery(worker, wrap_up + kept) or answer

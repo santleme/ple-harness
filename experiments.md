@@ -348,7 +348,7 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Tempo e cota**: 37,8 min de trabalho; 7 pontos da cota semanal (38% para 31%).
 - **O que zera `G`**
   - H19, projeto: o modelo soma 0,9D à resistência e relata a pressão da tabela como demanda (74,2). O corretor desconta 0,9D da demanda (67,9). A verificação física é a mesma; muda o número relatado. É a mesma causa (b) da 017, agora em duas execuções.
-  - S07, projeto: cenário governante errado em uma zona. Causa não investigada.
+  - S07, projeto: cenário governante errado em uma zona. Causa não investigada. **Correção (029)**: a S07 é *soft*; custa crédito parcial e não fecha `G`.
   - H08, H11 e H12: cumpridas no projeto, sem crédito no registro.
 - **Depois da primeira entrega** (cerca de 27 min): ao menos US$ 2,1 e 6 linhas a mais no registro, com a mesma nota. Combina com a 016.
 - **O que isto não diz**: uma contra uma, com ponte, texto e código diferentes. A diferença de 0,04 não prova ganho.
@@ -381,3 +381,127 @@ Juiz Opus 5.5, 3 leituras por versão, mesma execução antes e depois da últim
 - **Por que economizou menos que o previsto**: com o novo texto o modelo entregou mais tarde. Parte do refino saiu de depois da entrega para antes dela.
 - **O que zera `G` agora**: só o registro (H01, H05, H08, H11, H12, H15 e H21). A H19 passou, então o erro do 74,2 não acontece sempre: 2 de 3 execuções no Neon.
 - **Efeito colateral**: nada fica salvo até o fim; uma interrupção antes disso valeria zero.
+
+## 025: conferência final religada, corte desligado, e um plano de rotas descartado (2026-12-31, sem cota)
+
+- **Mudança**: `FINAL_CHECK=1` e `STOP_ON_DELIVERY=0` no `submission.yaml`, por decisão do usuário. Isso reverte a escolha da 023 e a mudança da 024. O código fica igual.
+- **Por que**
+  - Conferência: 5 de 5 pares positivos, média de +0,076. Três são a mesma tarefa, e a regra de 6 pares da 011 continua sem ser cumprida.
+  - Corte: não chegou à meta de 4 pontos de cota (gastou de 5 a 6) e deixa a entrega para o fim. A nota menor (0,271 contra 0,329) é uma execução contra uma e não prova queda.
+- **Descartado: Helium em projeto e Neon em memorando.** A submissão declara um modelo só, e a chave recusa os outros com 403 (`docs/competition.md`, seção 7). A escolha entre Helium e Neon vale para as 56 tarefas.
+- **Helium é elegível**: o Kaggle foi atualizado e agora lista 14 modelos, com ele.
+- **Score e custo**: não medidos com esta combinação. Conferência ligada e corte desligado custam mais por tarefa que a 024.
+- **Testes**: 84 de 84 passam, em containers isolados. Rodados direto nesta máquina eles travam, porque a busca de entregáveis parte de `/` e varre `/mnt/c`; no container da tarefa esse disco não existe.
+- **Infra**: `kit check --cancel-test` passou para Neon, Opus 5.5 e Helium com modelo simulado, 51 chamadas ao todo e nenhum HTTP 400.
+
+## 026: configuração atual em elétrica e em projeto fora da `roof-deck` (protocolo escrito em 2026-12-31, antes da execução)
+
+- **Por que**: a combinação da 025 nunca rodou em modelo real, e o Neon não tem nota em elétrica (18 das 56 ocultas).
+- **Desenho**: `lv-cable-sizing`, Neon `high`, 1 execução, `submission.yaml` da 025, juiz Opus 5.5, mesma ponte da 023. A tarefa é de elétrica e usa a mesma fórmula com portão `G`, então junta duas execuções do plano em uma. Imagem leve.
+- **Freio**: 8 pontos da cota semanal, 30% da janela de 5 h ou 4 GB livres no C:.
+- **Comparação**: GPT, 0,87 a 0,92 sem os itens do juiz (001). Outro modelo, com revisor e sem conferência final.
+- **Leitura fixada antes**
+  - Válida se terminar em `done`, com 0 cortes da ponte.
+  - `G`: abaixo de 0,5, separar registro de projeto por família. Acima de 0,8, o portão abre fora da `roof-deck`, e o `G=0` não é geral.
+  - Conferência final: comparar a entrega salva antes dela com a final, se o corretor local permitir.
+- **Não prova**: nada sobre memorandos de elétrica, nem a média da disciplina. É uma execução.
+- **Resultado**: **0,833**, terminou em `done`, 0 cortes da ponte. Execução válida.
+
+| Versão no disco | Nota | Linhas no registro | Custo do trecho (preço de tabela) |
+|---|--:|--:|--:|
+| Primeira entrega (19:58) | 0,8329 | 78 | US$ 5,03 |
+| Fim do trabalho (20:06) | 0,8329 | 99 | US$ 1,98 |
+| Depois da conferência final (20:12) | 0,8329 | 123 | US$ 1,38 |
+
+- **Portão**: aberto em 21 de 22 itens. As *hard* do registro foram todas creditadas. O item fechado (`B-08`) é falha de projeto (F15), não de registro. O `G=0` da `roof-deck` não é geral.
+- **Conferência final**: ganho **0,000** neste par. São agora 6 pares: 5 positivos e 1 nulo, média de +0,063. Ela acrescentou 24 linhas ao registro, e nenhuma valeu ponto: as 6 famílias sem crédito são as mesmas nas três versões.
+- **Depois da primeira entrega**: US$ 3,36 de 8,39 (40%) sem mudar a nota. É a terceira execução em que isso rende pouco ou nada (016 e 023 na `roof-deck`).
+- **O que falta para 1,0**: 0,07 por requisitos sem crédito, 0,07 por custo do projeto acima da referência do corretor e cerca de 0,02 pelo `B-08`.
+- **Cota e tempo**: 7 a 8 pontos da semana (26% para 19%, 18% logo depois); 34 min.
+- **Contra o GPT**: 0,87 a 0,92 na 001. O GPT teve 22 de 22 itens com portão aberto. Modelo e código diferentes, uma execução cada.
+- **Desvio do protocolo**: o freio da janela de 5 h passou de 30% para 10% no meio, para não perder a execução. O semanal não mudou.
+
+## 027: Helium na `roof-deck` (protocolo escrito em 2026-12-31, antes da execução)
+
+- **Por que**: o Helium é elegível e custa cerca de um terço do Neon no placar oficial, mas não tem nota neste harness.
+- **Desenho**: `roof-deck-design`, Helium `high`, 1 execução, código e opções da 025; só o modelo muda. Mesma ponte e freio da 024.
+- **Leitura fixada antes**: a comparação com o Neon não é limpa, pois nenhuma das notas dele (0,271, 0,329 e 0,357) usou a combinação da 025. Medir custo, cota e se as *hard* passam. Só nota perto de zero ou protocolo quebrado reprova o Helium; diferença menor que 0,15 não decide.
+- **Resultado**: **0,300**, terminou em `done`, 0 cortes da ponte. Não reprova o Helium pela leitura fixada; a diferença para o Neon é menor que 0,15 e não decide.
+
+| Versão no disco | Nota | `objective_raw` | Linhas no registro | Custo do trecho |
+|---|--:|--:|--:|--:|
+| Primeira entrega (20:42) | 0,300 | 0,695 | 99 | US$ 1,37 |
+| Fim do trabalho (20:53) | 0,286 | 0,763 | 114 | US$ 3,26 no total, com a linha de baixo |
+| Depois da conferência final (20:58) | 0,300 | 0,763 | 148 | |
+
+- **Custo**: US$ 4,63 (Neon: 7,41 na 023 e 6,16 na 024). Usou mais tokens que o Neon (14,5 milhões contra 7,3 na 023), a metade do preço. Cota: 4 pontos da semana (19% para 15%), contra 7 e 5 a 6. Tempo: 22 min.
+- **O que zera `G`**: o mesmo do Neon. Cinco famílias sem crédito só no registro (H01, H11, H12, H15, H21), mais H19 no projeto. A S07 também falha, mas é *soft* e não fecha `G` (corrigido na 029). A H19 piorou depois da primeira entrega.
+- **Conferência final**: +0,014. Recuperou uma família (H08).
+- **Depois da primeira entrega**: 70% do custo para terminar com a mesma nota.
+- **Soma dos pares com a 026 e a 028**: 8 pares, 7 positivos e 1 nulo, média de +0,058. Projeto: 3 pares, +0,071, 0,000 e +0,014.
+- **Desvio do protocolo**: o freio da janela de 5 h foi para 3%, porque a execução começou antes da renovação.
+
+## 028: conferência final em tarefa nova, no GPT (protocolo escrito em 2026-12-31, antes da execução)
+
+- **Desenho**: `fire-solve-convergence`, gpt-6.2-sol `high`, código e opções da 025, 1 execução. Entrega antes e depois da conferência, 3 leituras do Opus 5.5 em cada, cada uma com a própria mensagem final.
+- **Leitura fixada antes**: ganho de 0,04 ou mais apoia a conferência em tarefa nova; menos de 0,02, ou perda, pesa contra. Um par sozinho não decide (regra da 011).
+- **Freio**: 40% da janela de 5 h do Codex.
+- **Execução descartada**: a primeira foi cortada após 5 chamadas, porque o freio contava o uso total da janela do Codex (já em 49%), não o desta execução. As três notas 0,0 dela não valem. O freio passou a contar só o gasto próprio.
+- **Resultado** (segunda execução): **+0,072**, apoia a conferência pela leitura fixada.
+
+| Leitura do Opus 5.5 | Antes | Depois |
+|---|--:|--:|
+| 1 | 0,426 | 0,566 |
+| 2 | 0,519 | 0,550 |
+| 3 | 0,504 | 0,550 |
+| Média | 0,483 | 0,556 |
+
+- **O que é firme**: um critério de 8 pontos em 129 (+0,062) passou de 0 em 3 para 3 em 3 leituras: nomear os dados que faltam. O resto é variação do juiz, que na versão de antes foi de 0,09 entre leituras.
+- **O que a conferência não recuperou**: 8 critérios, 52 pontos em 129, falham em todas as leituras das duas versões com peso 3 ou mais.
+- **Custo**: US$ 0,68 de 1,52 a preço do Neon (45%), e 56% dos tokens. Passa do teto de 25% dos tokens da 011. Tempo: 356 de 780 s.
+- **Soma dos pares até aqui**: 7 pares, 6 positivos e 1 nulo, média de +0,065. Memorandos: 5 pares, +0,076. Projeto: 2 pares, +0,071 e 0,000. Três dos pares de memorando são a mesma tarefa.
+
+## 029: parada seguida da conferência, e linhas do registro com vários valores (2026-12-31, sem cota, sem nota de modelo)
+
+- **Por que**: H11 e H12 ficaram sem crédito na 023, na 024 e na 027. O corretor local mostra a mesma causa nas três: os limites da cláusula 10.2 foram postos em uma linha só ("2 chapas, 3 padrões, 12 zonas, 14 retângulos, módulo de 6 ft"). O 14 não está entre os valores que o corretor aceita para a cláusula, e um número recusado anula a linha inteira.
+- **Conferido sem cota**: as mesmas entregas, só com essa linha separada em uma por limite, no corretor local.
+
+| Entrega | Nota | Só essa linha separada | Todas as linhas com dois ou mais valores separadas |
+|---|--:|--:|--:|
+| 023 | 0,329 | 0,357 | 0,343 |
+| 024 | 0,271 | 0,300 | 0,286 |
+| 027 | 0,300 | 0,329 | 0,243 |
+
+- **O que isso diz**: +0,028 em cada uma, e `G` continua fechado nas três por outras famílias. Separar tudo é pior; na 027 o registro passou do teto de 150 linhas. Por isso o verificador só aponta linhas com três ou mais valores, no máximo 20, e lembra do teto.
+- **H19 não é erro de transcrição**: a demanda de sucção informada (74,2 psf) é a pressão líquida da zona de vento, e o corretor espera 67,9. É a definição da grandeza, não cópia errada.
+- **Mudança**
+  - `verify_delivery.packed_rows`: acha essas linhas em qualquer tabela com colunas `clause` e `value` (csv, xlsx ou dentro de zip). A conferência final recebe a lista e o modelo corrige. O código não altera a entrega.
+  - `STOP_ON_DELIVERY=1` junto com `FINAL_CHECK=1`. A 024 só testou a parada sem a conferência.
+  - A parada só vale se a tarefa pede dados ou desenhos que não existiam no início. Memorando não é cortado, porque a nota da primeira entrega em memorando nunca foi medida.
+- **Economia esperada**: o trabalho entre a primeira entrega e a conferência. US$ 1,98 de 8,39 na 026 (24%), cerca de 1,95 de 4,63 na 027 (42%) e 2,13 de 7,41 na 023 (29%). Os 40% e 70% citados antes incluíam a conferência.
+- **Validação**: 91 testes passam. `kit check --cancel-test` passa com modelo simulado para Neon, Opus 5.5 e Helium, com 51 chamadas e nenhum 400.
+- **Não provado**: que o modelo separa as linhas quando recebe a lista, e que a parada com a conferência mantém a nota. Falta uma execução real.
+
+## 030: parada seguida da conferência, no Neon (protocolo escrito em 2026-12-31, antes da execução)
+
+- **Por que**: a 029 nunca rodou em modelo real. A 024 (parada sem conferência) teve 7 falhas só de registro, contra 3 na 023 (sem parada).
+- **Desenho**: `roof-deck-design`, Neon `high`, 1 execução, código do commit da 029, mesma ponte da 023 e da 024, corretor de código.
+- **Freio**: 8 pontos da cota semanal, 3% da janela de 5 h ou 60 GB livres no C:.
+- **Custo esperado**: US$ 6,4 a 6,7, contra 7,41 na 023. A 023 não teve conferência, então a queda esperada é de 10% a 14%.
+- **Válida se**: termina em `done`, 0 cortes da ponte, a parada dispara uma vez e a conferência roda.
+- **Leitura fixada antes**
+  - Até 3 falhas só de registro, com H11 e H12 creditadas: a 029 fica.
+  - 6 ou mais falhas só de registro: `STOP_ON_DELIVERY` volta a 0; a lista de linhas fica.
+  - 4 ou 5, ou H11 ou H12 sem crédito: inconclusivo; a 029 fica.
+- **Não prova**: diferença de nota entre 0,271 e 0,357 está dentro do que já variou.
+
+## 031: Helium em memorando (protocolo escrito em 2026-12-31, antes da execução)
+
+- **Por que**: 30 das 56 ocultas são memorandos (inferência) e o Helium não tem nota em nenhum.
+- **Desenho**: `les-mesh-resolution`, Helium `high`, 1 execução, mesmo código da 030; só `model_api` muda. Entrega antes e depois da conferência, 3 leituras do Opus 5.5 em cada.
+- **Freio**: 5 pontos da cota semanal. Só começa com 6 ou mais.
+- **Comparação**: Neon, 0,524 antes e 0,622 depois (013). Não é limpa: a 013 usou código mais antigo e a ponte que cortava resultados longos (018).
+- **Leitura fixada antes, média das 3 leituras finais**
+  - 0,53 ou mais: o Helium vira candidato, a confirmar em mais 2 ou 3 tarefas.
+  - De 0,40 a 0,53: não decide; o Neon fica.
+  - Abaixo de 0,40: o Neon fica.

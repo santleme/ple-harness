@@ -503,10 +503,77 @@ class StopOnDelivery(unittest.TestCase):
         )
         self.assertFalse(any("Stop working now" in str(p) for p in prompts))
 
+    def test_a_written_document_does_not_end_it(self):
+        _, prompts, _ = run(
+            "Write memo.md from load.csv.",
+            [bash("echo 1 > memo.md"), bash("true"), say("Done.")],
+            before="echo 1 > load.csv",
+        )
+        self.assertFalse(any("Stop working now" in str(p) for p in prompts))
+
+    def test_the_final_check_still_follows_and_may_use_tools(self):
+        harness.FINAL_CHECK = True
+        answer, prompts, _ = run(
+            "Write a.csv.",
+            [bash("echo 1 > a.csv"), say("First."), bash("echo 2 > a.csv"),
+             bash("echo 3 > a.csv"), say("Second.")],
+        )
+        self.assertEqual((answer, len(prompts)), ("Second.", 5))
+        self.assertIn("Stop working now", prompts[1])
+        self.assertIn("Before this is final", prompts[2])
+
     def test_off_the_work_goes_on(self):
         harness.STOP_ON_DELIVERY = False
         _, prompts, _ = run("Write a.csv.", [bash("echo 1 > a.csv"), say("Done.")])
         self.assertNotIn("Stop working now", str(prompts))
+
+
+class PackedRows(unittest.TestCase):
+    """Rows of a requirements table that state several values are found."""
+
+    TABLE = (
+        "document,clause,value\n"
+        "A,1.2,max 2 sizes; 3 types; 9 m\n"
+        "A,1.3,\"1,350 kN\"\n"
+        "A,1.4,M12 bolts; grade 8; as noted\n"
+    )
+
+    def test_only_a_row_with_several_values(self):
+        rows = verify_delivery.packed_rows("r.csv", self.TABLE.encode())
+        self.assertEqual(rows, ["1.2: max 2 sizes; 3 types; 9 m"])
+
+    def test_other_tables_are_left_alone(self):
+        table = self.TABLE.replace("clause", "tag").encode()
+        self.assertEqual(verify_delivery.packed_rows("r.csv", table), [])
+
+    def test_in_a_workbook_with_a_gap_inside_a_zip(self):
+        space = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        sheet = (
+            f"<worksheet {space}><sheetData>"
+            '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row>'
+            '<row r="2"><c r="A2"><v>7</v></c><c r="C2" t="inlineStr"><is>'
+            "<t>2 m; 3 m; 4 m</t></is></c></row></sheetData></worksheet>"
+        )
+        shared = f"<sst {space}><si><t>Clause</t></si><si><t>Value</t></si></sst>"
+        book, outer = io.BytesIO(), io.BytesIO()
+        with zipfile.ZipFile(book, "w") as z:
+            z.writestr("xl/worksheets/sheet1.xml", sheet)
+            z.writestr("xl/sharedStrings.xml", shared)
+        with zipfile.ZipFile(outer, "w") as z:
+            z.writestr("p/r.xlsx", book.getvalue())
+        rows = verify_delivery.packed_rows("o.zip", outer.getvalue())
+        self.assertEqual(rows, ["7: 2 m; 3 m; 4 m"])
+
+    def test_a_broken_file_gives_none(self):
+        for name in ("r.xlsx", "r.zip", "r.csv"):
+            self.assertEqual(verify_delivery.packed_rows(name, b"\xff\x00"), [])
+
+    def test_the_final_check_names_the_rows(self):
+        self.addCleanup(setattr, harness, "FINAL_CHECK", harness.FINAL_CHECK)
+        harness.FINAL_CHECK = True
+        make = f"cat > r.csv <<'EOF'\n{self.TABLE}EOF"
+        _, prompts, _ = run("Write r.csv.", [bash(make), say("One."), say("Two.")])
+        self.assertIn("max 2 sizes; 3 types; 9 m", prompts[2])
 
 
 class FinalCheck(unittest.TestCase):
